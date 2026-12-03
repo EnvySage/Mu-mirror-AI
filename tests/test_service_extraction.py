@@ -113,3 +113,24 @@ def test_legacy_chat_servicer_translates_shared_answer_events_without_wire_chang
     assert "".join(chunk.content for chunk in chunks_out if chunk.content) == "见 [1] 和 [3]"
     assert chunks_out[-1].done is True
     assert [source.n for source in chunks_out[-1].sources] == [1, 3]
+
+
+def test_daily_diary_recap_only_receives_supplied_diary_material(monkeypatch):
+    from services import chat_service
+
+    class RecapLlm:
+        def chat_stream(self, messages):
+            assert "日记回顾" in messages[0]["content"]
+            assert "任何追问" in messages[0]["content"]
+            assert messages[1:] == [{"role": "user", "content": "去了秋叶店。试了相机，最后没买。"}]
+            yield "content", "去了秋叶店，试了相机，最后没买。"
+
+    monkeypatch.setattr(chat_service, "create_llm", lambda **kwargs: RecapLlm())
+    request = pb2.ChatRequest(
+        question="去了秋叶店。试了相机，最后没买。",
+        history=[pb2.ChatMessage(role="assistant", content="这台相机手感不好。")],
+        daily_diary_recap=True,
+    )
+    chunks = list(chat_service.MirrorChatServicer().Chat(request, context=None))
+    assert "".join(chunk.content for chunk in chunks) == "去了秋叶店，试了相机，最后没买。"
+    assert chunks[-1].done

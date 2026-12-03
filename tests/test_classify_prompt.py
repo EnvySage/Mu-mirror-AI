@@ -73,8 +73,9 @@ class TestTitleSummaryRule:
         """真实案例示范：体现"坏事变好事"的转折与基调，而非只抓单点"""
         for name in TEMPLATES:
             text = loader.load(name)
-            assert "晚吃饭换来的练琴时间" in text, name
-            assert "多出的时间让练琴突飞猛进" in text, name
+            assert "晚吃饭，多练了琴" in text, name
+            assert "妈妈没提前说不回来吃" in text, name
+            assert "妈妈晚归" not in text, name
 
 
 class TestTodoFewShot:

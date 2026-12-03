@@ -25,7 +25,9 @@ def load_context(scope: ReadScope, question: str, repositories: Any) -> Prepared
     if glossary_repo is None or history_repo is None:
         raise TypeError("repositories must provide glossary and history repositories")
 
-    glossary = list(glossary_repo.top_confirmed(scope, limit=GLOSSARY_LIMIT) or ())
+    lookup = getattr(glossary_repo, "top_for_question", None)
+    glossary = list((lookup(scope, question, limit=GLOSSARY_LIMIT) if lookup else
+                     glossary_repo.top_confirmed(scope, limit=GLOSSARY_LIMIT)) or ())
     glossary.sort(key=lambda term: term.id)
     glossary.sort(key=_confirmed_sort_value, reverse=True)
     glossary.sort(key=_query_hit_sort_value, reverse=True)

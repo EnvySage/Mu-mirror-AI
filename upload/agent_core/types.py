@@ -102,6 +102,7 @@ class IntentResult:
     prepare_tool: str | None = None
     prepare_args: dict[str, Any] | None = None
     clarification_question: str = ""
+    evidence_need: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +174,7 @@ class RuntimeContext:
     read_pool: Any = None
     command_client: Any = None
     command_grant: str | None = None
+    discipline_read_grant: str | None = None
     authorized_record_content: str | None = None
     allowed_write_tools: tuple[str, ...] = ()
     deadline: float | None = None
@@ -189,4 +191,6 @@ class RuntimeContext:
     assistant_context: Any = None
     prepare_tools: tuple[dict[str, str], ...] = ()
     planning_protocol: str = "auto"
+    diary_recall_policy: str = "baseline"
+    recall_diagnostics: dict[str, Any] | None = None
     usage_collector: Any = field(default=None, repr=False, compare=False)

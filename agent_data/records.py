@@ -63,6 +63,7 @@ class RecordStats:
     mood_counts: dict[str, int]
     start_at: datetime | None
     end_at: datetime | None
+    distinct_dates: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +161,17 @@ def _append_range(
 class RecordRepository:
     def __init__(self, pool: ConnectionPool):
         self._pool = pool
+
+    def current_segments(self, scope: ReadScope, chunk_ids: list[int]) -> dict[int, str]:
+        if not chunk_ids:
+            return {}
+        with read_transaction(self._pool, scope) as connection:
+            rows = connection.execute(
+                "SELECT chunk_id, segment FROM mirror_ai.record_chunks "
+                "WHERE user_id = %s AND chunk_id = ANY(%s)",
+                (scope.user_id, chunk_ids),
+            ).fetchall()
+        return {row["chunk_id"]: row["segment"] for row in rows}
 
     def search(
         self,
@@ -324,7 +336,8 @@ class RecordRepository:
         )
         with read_transaction(self._pool, scope) as connection:
             count_row = connection.execute(
-                f"SELECT count(DISTINCT record_id) AS record_count "
+                f"SELECT count(DISTINCT record_id) AS record_count, "
+                f"count(DISTINCT (created_at AT TIME ZONE 'Asia/Shanghai')::date) AS distinct_dates "
                 f"FROM mirror_ai.record_chunks WHERE {where}",
                 params,
             ).fetchone()
@@ -342,6 +355,7 @@ class RecordRepository:
             mood_counts={row["mood"]: row["record_count"] for row in mood_rows},
             start_at=start_at,
             end_at=end_at,
+            distinct_dates=count_row["distinct_dates"],
         )
 
     def coverage(self, scope: ReadScope, keyword: str) -> Coverage:

@@ -52,7 +52,7 @@ class TestProtoContract:
         assert {n: f.number for n, f in fields.items()} == {
             "content": 1, "llm_config": 2, "single": 3, "glossary": 4,
             "open_todos": 5, "recent_context": 6, "reference_date": 7,
-            "processing_authorized": 8, "growth_context": 9,
+            "processing_authorized": 8, "growth_context": 9, "review_phase": 10, "prepared_segments": 11,
         }
 
     def test_recent_hint_fields(self):
@@ -216,7 +216,7 @@ class _ScriptedLlm:
     def __init__(self, text):
         self._text = text
 
-    def chat(self, messages, temperature=0.7):
+    def json_task(self, messages, temperature=0.7, *, max_tokens=None):
         return self._text
 
 
@@ -251,9 +251,9 @@ def _classify(llm, **req_kw):
 
 def _spy(output, captured):
     class _Spy(_ScriptedLlm):
-        def chat(self, messages, temperature=0.7):
+        def json_task(self, messages, temperature=0.7, *, max_tokens=None):
             captured["prompt"] = messages[0]["content"]
-            return super().chat(messages, temperature)
+            return super().json_task(messages, temperature, max_tokens=max_tokens)
     return _Spy(output)
 
 

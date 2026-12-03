@@ -75,6 +75,26 @@ def test_chat_aside_keeps_reversed_direction_and_does_not_change_evidence_bounda
     context.divination.mention_mode = "explicit"
     context.divination.cards.add(card_name="愚者", orientation="reversed", interpretation="先检查准备")
     rendered = render_tarot_context(context)
+    assert "当天已抽到的塔罗牌" in rendered
     assert "愚者（逆位）" in rendered
     assert "先检查准备" in rendered
     assert "牌不是事实" in rendered
+
+
+def test_emotional_conversation_can_use_current_card_as_a_brief_aside():
+    from generated import common_pb2
+    from mirror_core.tarot_context import render_tarot_context
+
+    context = common_pb2.AssistantContext(current_date="2026-12-03")
+    context.divination.draw_id = "draw"
+    context.divination.draw_date = "2026-12-03"
+    context.divination.entertainment_only = True
+    context.divination.mention_mode = "casual"
+    context.divination.cards.add(card_name="星星", orientation="upright", interpretation="给自己一点恢复的时间")
+
+    rendered = render_tarot_context(context)
+    assert "先回应用户此刻的感受" in rendered
+    assert "最多一句" in rendered
+    assert "也可以不提" in rendered
+    context.divination.draw_date = "2026-12-02"
+    assert not render_tarot_context(context)

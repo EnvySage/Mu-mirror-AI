@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent_core.types import AgentEvent, AgentState, RuntimeContext, ToolCall
 from agent_data.scope import ReadScope
+from mirror_core.errors import ConfigMissingError
 from mirror_core.usage import current_collector
 
 
@@ -82,6 +84,7 @@ def make_runtime(request: Any, dependencies: AgentDependencies, cancellation: An
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError("timezone is unknown") from exc
 
+    discipline_read_grant = getattr(request, "discipline_read_grant", "")
     allowed_write_tools = tuple(getattr(request, "allowed_write_tools", ()) or ())
     command_grant = getattr(request, "command_grant", "")
     authorized_record_content = getattr(request, "authorized_record_content", "")
@@ -157,16 +160,20 @@ def make_runtime(request: Any, dependencies: AgentDependencies, cancellation: An
     # retrieval. Avoid loading an embedding model for a request that cannot use it.
     if (not has_write_input and embedding_config is not None
             and getattr(embedding_config, "source", "")):
-        embedding_client = embedding_factory(
-            source=embedding_config.source,
-            local_model=embedding_config.local_model,
-            api_provider=embedding_config.api_provider,
-            api_key=embedding_config.api_key,
-            api_model=embedding_config.api_model,
-            base_url=embedding_config.base_url,
-            timeout=min(30.0, remaining),
-            max_retries=0,
-        )
+        try:
+            embedding_client = embedding_factory(
+                source=embedding_config.source,
+                local_model=embedding_config.local_model,
+                api_provider=embedding_config.api_provider,
+                api_key=embedding_config.api_key,
+                api_model=embedding_config.api_model,
+                base_url=embedding_config.base_url,
+                timeout=min(30.0, remaining),
+                max_retries=0,
+            )
+        except ConfigMissingError:
+            # Retrieval already supports authorized date and keyword reads without vectors.
+            pass
 
     read_scope = ReadScope(user_id=user_id, session_id=session_id, user_message_id=user_message_id)
     return RuntimeContext(
@@ -179,11 +186,14 @@ def make_runtime(request: Any, dependencies: AgentDependencies, cancellation: An
         assistant_context=getattr(request, "assistant_context", None),
         prepare_tools=tuple(prepare_tools),
         planning_protocol=dependencies.planning_protocol,
+        diary_recall_policy=os.environ.get("MIRROR_DIARY_RECALL_POLICY", "baseline"),
+        recall_diagnostics={} if os.environ.get("MIRROR_DIARY_RECALL_DIAGNOSTICS", "").lower() == "true" else None,
         read_scope=read_scope,
         llm=llm,
         llm_config=llm_config,
         embedding_client=embedding_client,
-        command_client=dependencies.command_client if has_write_input else None,
+        command_client=dependencies.command_client if has_write_input or discipline_read_grant else None,
+        discipline_read_grant=discipline_read_grant or None,
         command_grant=command_grant if has_write_input else None,
         authorized_record_content=authorized_record_content if has_write_input else None,
         allowed_write_tools=allowed_write_tools if has_write_input else (),
@@ -249,7 +259,12 @@ def run_agent(request: Any, dependencies: AgentDependencies, cancellation: Any =
             )
     except AgentAbort as exc:
         if not terminal_emitted:
-            yield _failed_event(exc.code, str(exc), exc.stop_reason)
+            failure = _failed_event(exc.code, str(exc), exc.stop_reason)
+            if runtime is not None and runtime.recall_diagnostics:
+                failure.metadata["metrics"] = {"diary_recall": {
+                    **runtime.recall_diagnostics, "stop_reason": exc.stop_reason, "coverage": "failed",
+                }}
+            yield failure
     except (TypeError, ValueError) as exc:
         if not terminal_emitted:
             yield _failed_event("INVALID_REQUEST", str(exc)[:256], "planner_error")

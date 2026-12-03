@@ -119,6 +119,12 @@ class TestAnthropicJsonTask:
         assert fake.kwargs_log[0]["max_tokens"] == 4096
         assert fake.kwargs_log[0]["thinking"] == {"type": "disabled"}
 
+    def test_full_json_uses_the_normal_anthropic_output_budget(self):
+        llm, fake = _make_anthropic(["{}"])
+        llm.json_task([{"role": "user", "content": "diary"}], max_tokens=None)
+        assert fake.kwargs_log[0]["max_tokens"] == 4096
+        assert fake.kwargs_log[0]["thinking"] == {"type": "disabled"}
+
     def test_disables_thinking_and_caps_tokens(self):
         """带 thinking=disabled + max_tokens=256（实测 22.6s → 2.1s 的两条硬指令）"""
         llm, fake = _make_anthropic(['{"query_type": "semantic"}'])
@@ -210,6 +216,31 @@ class TestOpenAiJsonTask:
         llm, fake = _make_openai([err, '{"ok": true}'])
         llm.json_task([{"role": "user", "content": "prepare a diary"}], max_tokens=4096)
         assert [kw["max_tokens"] for kw in fake.kwargs_log] == [4096, 4096]
+
+    def test_full_json_falls_back_on_422_without_truncating_output(self):
+        err = OpenAiStatusError("extra inputs are not permitted: thinking",
+                                response=_http_response(422), body=None)
+        llm, fake = _make_openai([err, "{}"])
+        llm.json_task([{"role": "user", "content": "diary"}], max_tokens=None)
+        assert len(fake.kwargs_log) == 2
+        assert "extra_body" not in fake.kwargs_log[1]
+        assert all("max_tokens" not in kw for kw in fake.kwargs_log)
+
+    def test_rejection_of_a_different_parameter_does_not_repeat_the_request(self):
+        err = OpenAiStatusError("temperature is not supported", response=_http_response(400), body=None)
+        llm, fake = _make_openai([err])
+        with pytest.raises(AiServiceError):
+            llm.json_task([], max_tokens=None)
+        assert len(fake.kwargs_log) == 1
+
+    def test_full_json_timeout_reports_the_instance_budget_without_retry(self):
+        from openai import APITimeoutError
+        from mirror_core.errors import LlmTimeoutError
+        llm, fake = _make_openai([APITimeoutError(httpx.Request("POST", "http://test"))])
+        llm._default_timeout = 120
+        with pytest.raises(LlmTimeoutError, match="120s"):
+            llm.json_task([], max_tokens=None)
+        assert len(fake.kwargs_log) == 1
 
     def test_extra_body_disables_thinking(self):
         """OpenAI 兼容系走 extra_body.thinking=disabled + 小 max_tokens"""

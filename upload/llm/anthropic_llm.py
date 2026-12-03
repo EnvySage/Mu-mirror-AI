@@ -14,7 +14,7 @@ from mirror_core.errors import (
     require_config,
     translate_llm_sdk_exception,
 )
-from llm.base import BaseLlm
+from llm.base import BaseLlm, JSON_TASK_MAX_TOKENS, thinking_option_rejected
 from mirror_core.usage import AnthropicUsageClient
 
 # 显式超时（第九轮 #3）：anthropic SDK 默认 600s，客户端早已放弃。
@@ -28,10 +28,6 @@ _LLM_ATTEMPT_TIMEOUT = max(1.0, round(_LLM_TIMEOUT / (1 + _LLM_MAX_RETRIES)))
 # 已算好的答案全部作废、用户看到"暂时无法回答"。connect 仍保持短，死端点照样快速失败。
 _STREAM_READ_TIMEOUT = float(CONFIG["llm"].get("stream_read_timeout_seconds", 60))
 _STREAM_TIMEOUT = httpx.Timeout(_STREAM_READ_TIMEOUT, connect=10.0)
-
-# 轻量 JSON 任务的 max_tokens 下限：关思考后实测只吐 40~50 token，256 足够且留足余量。
-# 注意不能压到 300 以下又不关思考——思考吃满预算会把 JSON 整个截断（实测裸奔）。
-_JSON_TASK_MAX_TOKENS = 256
 
 # 端点不支持 thinking 参数（400/404）时降级重试一次，避免把老模型/老代理打死
 _THINKING_UNSUPPORTED_HINTS = ("thinking", "unexpected keyword", "unknown parameter", "not supported")
@@ -95,7 +91,7 @@ class AnthropicLlm(BaseLlm):
             response = self._client_for(timeout, max_retries).messages.create(**kwargs)
         except APITimeoutError as e:
             raise LlmTimeoutError(
-                f"LLM 请求超时（>{timeout if timeout is not None else _LLM_TIMEOUT:.0f}s）") from e
+                f"LLM 请求超时（>{timeout if timeout is not None else self._default_timeout:.0f}s）") from e
         except APIConnectionError as e:
             raise LlmUnavailableError("LLM 连接失败（anthropic APIConnectionError）") from e
         except APIStatusError as e:
@@ -262,17 +258,17 @@ class AnthropicLlm(BaseLlm):
     def json_task(
         self, messages: list[dict], temperature: float = 0.7, *,
         timeout: float | None = None, max_retries: int | None = None,
-        max_tokens: int | None = None,
+        max_tokens: int | None = JSON_TASK_MAX_TOKENS,
     ) -> str:
         """轻量 JSON 任务：关思考 + 小 max_tokens（实测 22.6s → 2.1s，输出 1074 → 43 token）
 
         thinking={"type": "disabled"} 是 anthropic 协议标准写法，mimo 等兼容端点同样接受。
-        端点不认该参数时（400）降级为普通调用重试一次：功能不受影响，只是慢回原样。
+        端点明确拒绝该参数时（400/422）降级为普通调用重试一次：功能不受影响，只是慢回原样。
         """
         system, chat_messages = self._split_system(messages)
         base = dict(
             model=self.model,
-            max_tokens=_JSON_TASK_MAX_TOKENS if max_tokens is None else max_tokens,
+            max_tokens=_CHAT_MAX_TOKENS if max_tokens is None else max_tokens,
             messages=chat_messages,
             temperature=temperature,
         )
@@ -284,9 +280,11 @@ class AnthropicLlm(BaseLlm):
                 {**base, "thinking": {"type": "disabled"}}, timeout=timeout, max_retries=max_retries,
             )
         except APIStatusError as e:
-            # 只对"参数不被支持"这一种 400 降级；其余 400（如请求本身非法）照常报错
-            if self._thinking_unsupported(e):
-                return self._create_text(base, timeout=timeout, max_retries=max_retries)
+            if not thinking_option_rejected(e):
+                raise self._from_status(e) from e
+        try:
+            return self._create_text(base, timeout=timeout, max_retries=max_retries)
+        except APIStatusError as e:
             raise self._from_status(e) from e
 
     def _create_text(
@@ -300,7 +298,7 @@ class AnthropicLlm(BaseLlm):
             response = self._client_for(timeout, max_retries).messages.create(**kwargs)
         except APITimeoutError as e:
             raise LlmTimeoutError(
-                f"LLM 请求超时（>{timeout if timeout is not None else _LLM_TIMEOUT:.0f}s）") from e
+                f"LLM 请求超时（>{timeout if timeout is not None else self._default_timeout:.0f}s）") from e
         except APIConnectionError as e:
             raise LlmUnavailableError("LLM 连接失败（anthropic APIConnectionError）") from e
         return self._text_from_response(response)

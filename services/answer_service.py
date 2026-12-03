@@ -45,8 +45,12 @@ def assistant_context_text(context, *, include_divination=False) -> str:
     else:
         lines.append("当前会话没有已准备的操作卡。")
     for memory in context.memories[:5]:
-        date_label = f"（来源：{memory.source_date or '日期未知'}）"
-        lines.append(f"授权记忆{date_label} [{memory.kind or 'fact'}]：{memory.content}")
+        date_label = f"来源日期：{memory.source_date or '未知'}"
+        if getattr(memory, "event_date", None):
+            date_label += f"，事件日期：{memory.event_date}"
+        if getattr(memory, "expires_at", None):
+            date_label += f"，有效至：{memory.expires_at}"
+        lines.append(f"授权记忆（{date_label}） [{memory.kind or 'fact'}]：{memory.content}")
     if include_divination:
         from mirror_core.tarot_context import render_tarot_context
         tarot = render_tarot_context(context)
@@ -726,6 +730,8 @@ def stream_agent_answer(
     deadline: float | None = None,
     clock: Callable[[], float] | None = None,
     allow_protocol_examples: bool | None = None,
+    verify_diary_quotes: bool = False,
+    complete_diary: bool = False,
 ):
     """Publish one answer generation; only accepted output receives a done event."""
     import re
@@ -781,10 +787,16 @@ def stream_agent_answer(
         attempt_messages = messages
         if attempt:
             repair_count = 1
+            repair_instruction = (
+                "重新回答原问题。若给定正文没有答案且已读完，只输出 <diary_missing/>。"
+                "若正文写了答案，用 [n] 引用，并在末尾用 <diary_quote> 和 </diary_quote> 包住逐字相同的支持原句。"
+                if verify_diary_quotes else
+                "你刚才输出了不存在的工具调用。本轮没有工具可调用。"
+                "请只使用已经提供的证据和观察结果，用自然语言直接回答原问题，不要输出任何标签或 JSON 工具参数。"
+            )
             attempt_messages = list(messages) + [{
                 "role": "user",
-                "content": "你刚才输出了不存在的工具调用。本轮没有工具可调用。"
-                           "请只使用已经提供的证据和观察结果，用自然语言直接回答原问题，不要输出任何标签或 JSON 工具参数。",
+                "content": repair_instruction,
             }]
         protocol_filter = GraphToolCallTextFilter(allow_protocol_examples=allow_protocol_examples)
         fake_cites = _FakeCiteFilter(tool_names, max_cite=len(index.diary),
@@ -815,7 +827,8 @@ def stream_agent_answer(
                         chunk = "".join(leading)
                         leading.clear()
                         buffer.append(chunk)
-                        yield AnswerEvent(kind="delta", content=chunk)
+                        if not verify_diary_quotes:
+                            yield AnswerEvent(kind="delta", content=chunk)
                 if protocol_filter.blocked:
                     break
         except (AiServiceError, TimeoutError) as exc:
@@ -836,14 +849,16 @@ def stream_agent_answer(
         if finish_reason in {"tool_calls", "function_call", "tool_use"}:
             protocol_filter.blocked = True
         if protocol_filter.blocked:
-            if not buffer and attempt == 0:
+            if (not buffer or verify_diary_quotes) and attempt == 0:
+                buffer.clear()
                 continue
             yield failure("OUTPUT_PROTOCOL_BLOCKED", "回答包含未执行的工具调用，请重试。")
             return
         if leading and (buffer or "".join(leading).strip()):
             chunk = "".join(leading)
             buffer.append(chunk)
-            yield AnswerEvent(kind="delta", content=chunk)
+            if not verify_diary_quotes:
+                yield AnswerEvent(kind="delta", content=chunk)
         failed = control_failure()
         if failed:
             yield failed
@@ -863,7 +878,26 @@ def stream_agent_answer(
         if not answer.strip():
             yield failure("OUTPUT_EMPTY", "未生成有效回答，请重试。")
             return
-        yield AnswerEvent(kind="done", sources=index.sources_for(answer),
+        if verify_diary_quotes:
+            if complete_diary and re.fullmatch(r"(?:```(?:xml|text)?\s*)?<diary_missing\s*/>(?:\s*```)?",
+                                              answer.strip(), flags=re.IGNORECASE):
+                answer = "我读完了这篇日记的已授权正文，里面没有写到你问的这个细节。"
+                sources = []
+            else:
+                quote_pattern = r"<diary_quote>(.*?)</diary_quote>"
+                quotes = [quote.strip() for quote in re.findall(quote_pattern, answer, flags=re.S)]
+                answer = re.sub(quote_pattern, "", answer, flags=re.S).strip()
+                sources = index.verified_sources(answer, quotes)
+                if not sources or "<diary_" in answer:
+                    if attempt == 0:
+                        buffer.clear()
+                        continue
+                    yield failure("OUTPUT_EVIDENCE_MISSING", "这次没能核实支撑答案的原句。")
+                    return
+            yield AnswerEvent(kind="delta", content=answer)
+        else:
+            sources = index.sources_for(answer)
+        yield AnswerEvent(kind="done", sources=sources,
                           vault_refs=index.vault_refs_for(answer),
                           metadata={"finish_reason": finish_reason, "repair_count": repair_count})
         return

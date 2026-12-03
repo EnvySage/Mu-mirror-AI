@@ -2,6 +2,8 @@ import json
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from agent_core.types import IntentResult, PreparedContext, RuntimeContext, TimeExpression
 from agent_data.glossary import GlossaryTerm
 from agent_data.scope import ReadScope
@@ -109,7 +111,7 @@ def test_understand_accepts_only_java_registered_prepare_tools(monkeypatch):
 
     assert result.action_kind == "prepare_action"
     assert result.prepare_tool == "prepare_record"
-    assert result.prepare_args == {"kind": "record.create", "rawContent": "今天改 bug 改到头晕。"}
+    assert result.prepare_args == {"kind": "record.create", "rawContent": "我今天改 bug 改到头晕"}
     assert "prepare_record" in rendered["prepare_tools"]
     assert llm.options["max_tokens"] >= 4096
 
@@ -128,6 +130,32 @@ def test_understand_downgrades_unregistered_prepare_tools_to_clarification(monke
     assert result.action_kind == "clarification"
     assert result.prepare_tool is None
     assert "unavailable_prepare_tool" in result.validation_issues
+
+
+@pytest.mark.parametrize(("question", "reply", "has_tool", "expected"), [
+    ("今天读完一本书。", "你想记录今天的什么内容？", True, "prepare_action"),
+    ("先别记了，我想聊点别的。", "你想记录今天的什么内容？", True, "conversation"),
+    ("今天读完一本书。", "那我们先聊聊别的。", True, "conversation"),
+    ("今天读完一本书。", "你想记录今天的什么内容？", False, "conversation"),
+])
+def test_diary_followup_is_bound_to_an_active_request_and_registered_tool(question, reply, has_tool, expected):
+    llm = FakeLlm({
+        "action_kind": "conversation", "route": "hybrid", "standalone_question": question,
+        "time_expression": {"kind": "none"}, "file_query_mode": "none",
+    })
+    prepared = _prepared([
+        SimpleNamespace(role="user", content="帮我创建日记"),
+        SimpleNamespace(role="assistant", content=reply),
+    ])
+    tools = ({"name": "prepare_record", "description": "待确认记录卡"},) if has_tool else ()
+
+    result = intent_service.understand(question, prepared, _runtime(llm, prepare_tools=tools))
+
+    assert result.action_kind == expected
+    if expected == "prepare_action":
+        assert result.prepare_args["rawContent"] == question
+    else:
+        assert result.prepare_args is None
 
 
 def test_understand_normalizes_confirmed_glossary_alias_before_retrieval(monkeypatch):

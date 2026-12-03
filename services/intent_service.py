@@ -29,6 +29,20 @@ MOODS = {"happy", "excited", "satisfied", "grateful", "expecting", "calm", "bore
 AGENT_ACTION_KINDS = {"read", "create_record", "prepare_action", "conversation", "clarification"}
 AGENT_FILE_QUERY_MODES = {"none", "list", "body"}
 _TIME_EXPRESSION_FIELDS = {"kind", "date", "month", "offset", "days"}
+_DIARY_COMMAND = r"(?:请\s*)?(?:(?:帮我|给我|替我)\s*)?(?:写|新建|创建|记)(?:个|一[篇条])?日记"
+_BARE_DIARY_COMMAND = re.compile(_DIARY_COMMAND + r"[。！!，,\s]*")
+_DIARY_COMMAND_WITH_BODY = re.compile(
+    rf"(?:{_DIARY_COMMAND}|(?:请\s*)?帮我记录一下)(?:\s*[:：,，\-—]+\s*|\s+)(.+)",
+    re.DOTALL,
+)
+_DIARY_CONTENT_QUESTION = "你想记录什么内容？把日记正文发给我就好。"
+_DIARY_CONTENT_QUESTIONS = {_DIARY_CONTENT_QUESTION, "你想记录今天的什么内容？"}
+_NO_DIARY_CONTENT = re.compile(
+    r"(?:算了|取消|(?:先别|先不|不要|不用|别|不)(?:记录?|写)(?:了|吧)?)"
+    r"(?:[。！!，,；;？?\s].*)?|"
+    r"(?:不用|没想好|还没想好|稍后|待会|等等|好|好的|嗯|可以|行)[吧。！!，,？?\s]*",
+    re.DOTALL,
+)
 
 
 def understand(
@@ -92,6 +106,7 @@ def understand(
         ctx="新版意图",
     )
     result = _validate_agent_intent(response, question, runtime)
+    result = _prepare_explicit_diary(result, question, prepared, runtime)
     if result.action_kind == "clarification":
         return result
     resolved_question = _resolve_confirmed_glossary_aliases(
@@ -120,7 +135,57 @@ def understand(
         prepare_tool=result.prepare_tool,
         prepare_args=result.prepare_args,
         clarification_question=result.clarification_question,
+        evidence_need=result.evidence_need,
     )
+
+
+def _prepare_explicit_diary(
+    result: AgentIntentResult, question: str, prepared: PreparedContext, runtime: RuntimeContext,
+) -> AgentIntentResult:
+    """Preserve the user's body for an explicit diary request, even if the model rewrites it."""
+    has_diary_card = (result.action_kind == "prepare_action" and result.prepare_tool == "prepare_record"
+                      and (result.prepare_args or {}).get("kind") == "record.create")
+    if not (has_diary_card or result.action_kind in {"conversation", "clarification"}) or not any(
+        isinstance(tool, dict) and tool.get("name") == "prepare_record"
+        for tool in getattr(runtime, "prepare_tools", ())
+    ):
+        return result
+
+    text = question.strip()
+    match = _DIARY_COMMAND_WITH_BODY.fullmatch(text)
+    if _BARE_DIARY_COMMAND.fullmatch(text):
+        if has_diary_card:
+            return result
+        return replace(result, action_kind="clarification", clarification_question=_DIARY_CONTENT_QUESTION)
+    if match:
+        body = match.group(1).strip()
+    elif (_awaiting_diary_content(prepared.history_plan) and not _NO_DIARY_CONTENT.fullmatch(text)
+          and (has_diary_card or not text.endswith(("?", "？")))):
+        body = text
+    else:
+        return result
+    if not body:
+        return result
+    if len(body.encode("utf-16-le")) > 4000:
+        return replace(result, action_kind="clarification", prepare_tool=None, prepare_args=None,
+                       clarification_question="日记最长 2000 字，请缩短后再发给我。")
+    if has_diary_card:
+        return replace(result, prepare_args={**result.prepare_args, "rawContent": body})
+    return AgentIntentResult(
+        action_kind="prepare_action", route="structured", standalone_question=question,
+        content_type=None, moods=(), time_expression=TimeExpression(kind="none"), file_query_mode="none",
+        prepare_tool="prepare_record",
+        prepare_args={"kind": "record.create", "rawContent": body, "mode": "AI_ASSISTED"},
+    )
+
+
+def _awaiting_diary_content(history):
+    if len(history) < 2:
+        return False
+    request, reply = history[-2:]
+    return (request.role == "user" and reply.role == "assistant"
+            and _BARE_DIARY_COMMAND.fullmatch(request.content.strip()) is not None
+            and reply.content.strip() in _DIARY_CONTENT_QUESTIONS)
 
 
 def _format_prepare_tools(tools) -> str:
@@ -281,6 +346,18 @@ def _validate_agent_intent(
     if issues and action_kind not in {"clarification", "create_record"}:
         action_kind = "clarification"
 
+    evidence_need = result.get("evidence_need")
+    if action_kind != "read" or file_query_mode != "none" or evidence_need not in (
+        "detail", "overview", "personal", "business", "discipline",
+    ):
+        evidence_need = ""
+    if evidence_need == "detail" and runtime.diary_recall_policy == "evidence":
+        # A subject mentioned in a question is not an instruction to filter diary metadata.
+        if not re.search(r"分类|类别|类型|筛选|(?:待办|随记|想法|学习|工作|社交|健康)(?:类|日记|日志|记录)", question):
+            content_type = None
+        if not re.search(r"情绪|心情|开心|兴奋|满足|感激|期待|平静|无聊|困惑|焦虑|难过|生气|疲惫|紧张|压力", question):
+            moods = ()
+
     return AgentIntentResult(
         action_kind=action_kind,
         route=route,
@@ -293,6 +370,7 @@ def _validate_agent_intent(
         prepare_tool=prepare_tool,
         prepare_args=prepare_args,
         clarification_question=clarification_question.strip(),
+        evidence_need=evidence_need,
     )
 
 

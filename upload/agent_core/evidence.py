@@ -22,6 +22,8 @@ class CitationSource:
     quote: str
     date: str | None
     n: int
+    chunk_id: int | None = None
+    quote_start_cp: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,18 @@ class CitationIndex:
                 out.append(source)
                 seen.add(number)
         return out
+
+    def verified_sources(self, answer: str, quotes: list[str]) -> list[CitationSource]:
+        result = []
+        for source in self.sources_for(answer):
+            evidence = self.diary[source.n - 1]
+            quote = next((text for text in quotes if 5 <= len(text) <= 300 and text in evidence.text
+                          and "[本轮上下文在此截断]" not in text), None)
+            if quote is None:
+                return []
+            result.append(CitationSource(source.record_id, quote, source.date, source.n,
+                                         evidence.chunk_id, evidence.text.index(quote)))
+        return result
 
     def vault_refs_for(self, answer: str) -> list[VaultReference]:
         out: list[VaultReference] = []

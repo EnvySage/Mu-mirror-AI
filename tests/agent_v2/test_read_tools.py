@@ -99,7 +99,7 @@ def test_registry_has_only_expected_read_tools_and_rejects_scope_fields():
     assert set(READ_TOOL_REGISTRY) == {
         "search_records", "get_stats", "get_profile", "get_coverage", "get_glossary",
         "compare_snapshots", "find_item", "recall_item", "save_item",
-        "read_record", "list_todos", "ledger_summary", "list_ledger_flows",
+        "read_record", "list_todos", "ledger_summary", "list_ledger_flows", "get_discipline_day",
     }
     specs = get_read_tool_specs()
     assert len(specs) == len(READ_TOOL_REGISTRY)

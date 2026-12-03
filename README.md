@@ -65,6 +65,8 @@ upload/                  部署镜像副本（与根目录逐字节同步，见�
 | `AgentRunner` | `RunAgent` | Graph 交互对话，独立监听 10004 |
 | `MirrorProfile` | `GenerateProfile` | 用户画像（"镜子"）生成 |
 
+日记审核的 `Classify` 分为 `core` 正文整理和 `suggestions` 可选建议。建议阶段使用 Java 传入的已整理片段，正文可在建议生成期间审核和保存。旧调用省略 `review_phase` 时沿用原流程。Java 负责草稿版本、成长五维启用状态和确认写入。
+
 ### AI 用量回执（v1）
 
 10003/10004 两个服务均接受 Java 传入的 ASCII metadata：
@@ -134,7 +136,7 @@ B 的 v18 迁移将新策略下已确认授权、未索引的片段纳入正文�
 隔离 reader 集成测试按 `tests/agent_v2/fixtures/agent_data.sql`（包括相邻 selective fixture）
 → B `migration-v11-agent-v2.sql` → `migration-v18-record-selective-index.sql` →
 `deploy/agent-reader-role.sql` 初始化。fixture 仅允许精确库名 `mirror_ai_agent_v2_test`，不得
-用于应用数据库；Python 测试账号仅有现有八个视图的 SELECT，不增加业务表权限。
+用于应用数据库。测试账号仅获得已安装并明确授权的只读视图权限。应用库的升级顺序见 [后端本地环境说明](../Mu-mirror-B/docs/LOCAL-ENV.md)。
 
 ## 快速开始
 
@@ -188,7 +190,7 @@ cp config.local.example.yml config.local.yml
 | `plan_tools` | 工具规划步数上限、注册表渲染上限、循环规划器思考预算 |
 | `prompts` | 模板文件路径 |
 
-`Classify` 的拆分和单段整理使用一次完整的 `llm.classify_timeout_seconds` 请求预算（默认 120 秒，未配置时回落 `llm.timeout_seconds`），关闭 SDK 内部重试，避免把预算分成两次尝试而反复中断较慢的完整 JSON 响应。该预算比通用非流式超时更宽，因为分类要输出完整 JSON，推理模型的思考长度波动大（正常 10~25 秒，偶发超过 60 秒）；Java 侧 Classify deadline 为 180 秒。请求超时仍按 `DEADLINE_EXCEEDED` 返回，由 Java 保留原文并生成待确认的仅保存候选。
+带 review_phase 的 Classify 分两次调用。core 只生成可审核正文和片段信息。suggestions 只读已整理片段，按需给出待办与成长建议。两者流式读取模型答复，使用渠道的思考配置，空闲和总时限分开计算，只接受完整的终止消息和合法 JSON。空 review_phase 兼容旧的同步分类。
 
 ## 相对时间消解
 
@@ -238,9 +240,7 @@ Windows 一键部署见仓库外层的 `部署AI.bat`。**打包用排除法而�
 
 ## 关于 `upload/`
 
-`upload/` 是部署镜像副本，与根目录**逐字节同步**（`generate_proto.py` 自动同步 stub，其余文件手工同步）。它不是死代码：两份 `config.yml` 的端口已统一为 10003。
-
-**改动本仓代码时需双写**（根目录 + `upload/`），否则部署出去的是旧版本。
+`upload/` 是部署镜像副本。运行时改动后执行 `scripts/sync_upload.py`，再用 `scripts/sync_upload.py --check` 核对文件一致。修改 proto 时先重新生成 stub。机器覆盖继续写在各自的 `config.local.yml`。
 
 ## 常见坑
 
@@ -271,9 +271,9 @@ Windows 一键部署见仓库外层的 `部署AI.bat`。**打包用排除法而�
 
 本地测试日志和一次性任务报告不入库：使用 `.verify/`，原 `tests/agent_v2/reports/` 也已忽略。可重复执行的回归测试仍保留在 `tests/`；长期验收摘要归档到 `docs/archive/`。
 
-### 塔罗首版
+### 塔罗与聊天
 
-`TarotReading.Analyze` 在业务推理服务注册，使用调用方模型配置，无工具执行或数据库访问。日牌上下文只供最终回答；规划与画像不包含牌义。`scripts/tarot_stub_model.py` 仅作本地协议联调，目标模型措辞验收样例在 `tests/fixtures/tarot-evaluation.json`。运行时修改后运行 `scripts/sync_upload.py` 并检查 `--check`。
+`TarotReading.Analyze` 使用 Java 提供的材料和调用方模型配置。Java 也可将当天实际抽到的牌面附到聊天，供最终回复在贴合时简短提及。`scripts/tarot_stub_model.py` 用于本地协议联调，真实模型措辞样例在 `tests/fixtures/tarot-evaluation.json`。
 
 ## 记账推理与查询
 

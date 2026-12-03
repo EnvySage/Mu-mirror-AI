@@ -75,6 +75,9 @@ def test_record_search_scope_approval_filters_and_limit(agent_pool, read_scope):
     chunk_ids = {chunk.chunk_id for chunk in chunks}
     assert {1001, 1010}.issubset(chunk_ids)
     assert 2001 not in chunk_ids  # same body exists for user B
+    visible = repository.current_segments(read_scope, [1001, 1002, 2001])
+    assert set(visible) == {1001}
+    assert visible[1001] == next(chunk.segment for chunk in chunks if chunk.chunk_id == 1001)
     assert not {1002, 1003, 1004, 1005, 1006, 1008, 1009, 1011}.intersection(chunk_ids)
     assert all(chunk.segment != "secret unauthorized segment" for chunk in chunks)
     assert all("FULL RECORD RAW TEXT" not in chunk.segment for chunk in chunks)

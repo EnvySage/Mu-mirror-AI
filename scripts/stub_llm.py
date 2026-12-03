@@ -44,13 +44,17 @@ class StubHandler(BaseHTTPRequestHandler):
                        "content_type": "LEARNING", "moods": [], "status": "STATUS_UNKNOWN",
                        "keywords": ["gRPC"]}
         elif "拆分" in prompt and "记录分类助手" in prompt:  # classify split
-            payload = {"skip": False, "split_content": "中午吃饭|||下午干活",
-                       "items": [
-                           {"title": "吃饭", "summary": "中午吃饭", "content_type": "NOTE",
-                            "moods": [], "status": "STATUS_UNKNOWN", "keywords": ["吃饭"]},
-                           {"title": "干活", "summary": "下午干活", "content_type": "TODO",
-                            "moods": [], "status": "in_progress", "keywords": ["工作"]},
-                       ]}
+            entered = prompt.rsplit("用户输入：", 1)[-1].strip().split("\n\n", 1)[0]
+            segments = [line.strip() for line in entered.splitlines() if line.strip()]
+            payload = {
+                "skip": not segments,
+                "split_content": "|||".join(segments),
+                "items": [
+                    {"title": segment[:10], "summary": segment, "content_type": "NOTE",
+                     "moods": [], "status": "STATUS_UNKNOWN", "keywords": []}
+                    for segment in segments
+                ],
+            }
         elif "query_type" in prompt:  # intent
             payload = {"query_type": "hybrid", "content_type": "", "moods": [],
                        "time_range": "", "rewritten_query": "未完成待办 焦虑"}

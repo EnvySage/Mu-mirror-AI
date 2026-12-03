@@ -13,7 +13,7 @@ from mirror_core.errors import (
     require_config,
     translate_llm_sdk_exception,
 )
-from llm.base import BaseLlm
+from llm.base import BaseLlm, JSON_TASK_MAX_TOKENS, thinking_option_rejected
 from mirror_core.usage import OpenAIUsageClient, current_collector
 
 # 不再维护 PROVIDER_DEFAULTS：早期版本按 provider 兜底 model/base_url（qwen→qwen-plus 等），
@@ -34,13 +34,6 @@ _LLM_ATTEMPT_TIMEOUT = max(1.0, round(_LLM_TIMEOUT / (1 + _LLM_MAX_RETRIES)))
 # 思考中途会停顿十几秒，沿用单 attempt 超时会直接断流、整段答案作废。connect 保持短。
 _STREAM_READ_TIMEOUT = float(CONFIG["llm"].get("stream_read_timeout_seconds", 60))
 _STREAM_TIMEOUT = OpenAITimeout(_STREAM_READ_TIMEOUT, connect=10.0)
-
-# 轻量 JSON 任务的 max_tokens（关思考后实测只吐 40~50 token，256 足够且留足余量）
-_JSON_TASK_MAX_TOKENS = 256
-
-# 端点不认识 thinking 参数时的报错特征：只有命中才降级（其余 400 照常报错）
-_THINKING_UNSUPPORTED_HINTS = ("thinking", "unexpected keyword", "unknown parameter", "not supported")
-
 
 def _translate(exc: Exception) -> AiServiceError:
     """SDK 异常 → AiServiceError（本文件保留直接 import 以便类型/测试引用）"""
@@ -88,7 +81,7 @@ class OpenAiLlm(BaseLlm):
             )
         except APITimeoutError as e:
             raise LlmTimeoutError(
-                f"LLM 请求超时（>{timeout if timeout is not None else _LLM_TIMEOUT:.0f}s）") from e
+                f"LLM 请求超时（>{timeout if timeout is not None else self._default_timeout:.0f}s）") from e
         except APIConnectionError as e:  # 连接失败/断开（超时已被上一行截获）
             raise LlmUnavailableError("LLM 连接失败（openai APIConnectionError）") from e
         except APIStatusError as e:
@@ -160,30 +153,31 @@ class OpenAiLlm(BaseLlm):
     def json_task(
         self, messages: list[dict], temperature: float = 0.7, *,
         timeout: float | None = None, max_retries: int | None = None,
-        max_tokens: int | None = None,
+        max_tokens: int | None = JSON_TASK_MAX_TOKENS,
     ) -> str:
         """轻量 JSON 任务：关思考 + 小 max_tokens（意图路由 / 工具规划）
 
         OpenAI 兼容系的思考开关没有统一字段名，这里按常见的 thinking 走 extra_body；
-        端点不认该参数时（400）降级为普通调用重试一次：功能不受影响，只是慢回原样。
+        端点明确拒绝该参数时（400/422）降级为普通调用重试一次：功能不受影响，只是慢回原样。
         """
         base = dict(
             model=self.model,
             messages=messages,
             temperature=temperature,
-            max_tokens=_JSON_TASK_MAX_TOKENS if max_tokens is None else max_tokens,
         )
+        if max_tokens is not None:
+            base["max_tokens"] = max_tokens
         try:
             return self._create_text(
                 {**base, "extra_body": {"thinking": {"type": "disabled"}}},
                 timeout=timeout, max_retries=max_retries,
             )
         except APIStatusError as e:
-            # 只对"参数不被支持"这一种 400 降级；其余 400（如请求本身非法）照常报错
-            if e.status_code == 400 and any(
-                    h in str(getattr(e, "message", "") or e).lower()
-                    for h in _THINKING_UNSUPPORTED_HINTS):
-                return self._create_text(base, timeout=timeout, max_retries=max_retries)
+            if not thinking_option_rejected(e):
+                raise self._from_status(e) from e
+        try:
+            return self._create_text(base, timeout=timeout, max_retries=max_retries)
+        except APIStatusError as e:
             raise self._from_status(e) from e
 
     def _create_text(
@@ -197,7 +191,7 @@ class OpenAiLlm(BaseLlm):
             response = self._client_for(timeout, max_retries).chat.completions.create(**kwargs)
         except APITimeoutError as e:
             raise LlmTimeoutError(
-                f"LLM 请求超时（>{timeout if timeout is not None else _LLM_TIMEOUT:.0f}s）") from e
+                f"LLM 请求超时（>{timeout if timeout is not None else self._default_timeout:.0f}s）") from e
         except APIConnectionError as e:
             raise LlmUnavailableError("LLM 连接失败（openai APIConnectionError）") from e
         return response.choices[0].message.content

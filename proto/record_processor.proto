@@ -25,6 +25,8 @@ message ClassifyRequest {
   // 服务端在创建 LLM 前执行 fail-closed 检查。
   bool processing_authorized = 8;
   GrowthContext growth_context = 9;
+  string review_phase = 10;  // empty: legacy; core: draft; suggestions: optional advice
+  repeated string prepared_segments = 11;  // trusted draft text in display order
 }
 
 // 时间词替换项：把片段里的相对时间词替换成绝对日期。
@@ -84,6 +86,7 @@ message ClassifyResponse {
   string skip_reason = 2;
   repeated ClassifyItem items = 3;
   repeated GrowthSuggestion growth_suggestions = 4;
+  string review_phase = 5;  // echoes the explicitly handled review phase
 }
 
 message ClassifyItem {
@@ -99,4 +102,5 @@ message ClassifyItem {
   repeated string user_tags = 10;
   optional bool embedding_enabled = 11;  // 逐段索引建议；缺失按 true 兼容，不影响记忆授权
   string embedding_reason = 12;          // 建议原因，最多 200 字符；不参与 embedding
+  optional string polished_text = 13;     // 可选的轻整理候选，和原片段独立
 }

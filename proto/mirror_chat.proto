@@ -45,6 +45,7 @@ message ChatRequest {
   repeated GlossaryTerm glossary = 5;  // 用户个人词汇表（confirmed top30），软约束注入
   repeated ToolResult tool_results = 6; // PlanTools 计划的执行结果（B 执行工具后回传）；空列表零影响
   AssistantContext assistant_context = 7;
+  bool daily_diary_recap = 8;
 }
 
 message ChatMessage {
@@ -77,4 +78,6 @@ message Source {
   // 本端只回"回答里被引用到的"子集，编号会跳号——B 侧/前端必须按 n 定位来源，
   // 不能用数组下标。
   int32 n = 4;
+  optional int64 chunk_id = 5;
+  optional int32 quote_start_cp = 6;
 }

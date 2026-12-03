@@ -73,12 +73,16 @@ READ_TOOL_REGISTRY: dict[str, ReadToolSpec] = {
         "read_record", "按原顺序分页读取记录的全部已授权完整片段，含未索引内容，按next_offset继续；full仅表示已授权范围读完，不含未授权原文。",
         _schema({"record_id": {"type": "integer", "minimum": 1}, **_PAGE_PROPERTIES}, ("record_id",)),
     ),
+    "get_discipline_day": ReadToolSpec(
+        "get_discipline_day", "读取当前账号单日自律清单及完成数。使用 today 或单个 YYYY-MM-DD；空清单与全未完成不同。",
+        _schema({"date": {"type": "string", "pattern": r"today|[0-9]{4}-[0-9]{2}-[0-9]{2}"}}, ("date",)),
+    ),
     "list_todos": ReadToolSpec(
         "list_todos", "读取单独获得待办授权的任务，可按状态过滤并分页。",
         _schema({"status": {"type": "string", "enum": list(TODO_STATUSES)}, **_PAGE_PROPERTIES}),
     ),
     "get_stats": ReadToolSpec(
-        "get_stats", "统计时间窗内记录数与情绪分布，并列出当前授权待办状态。",
+        "get_stats", "统计时间窗内不同日记日期数、去重记录数与情绪分布，并列出当前授权待办状态。",
         _schema({key: value for key, value in _DATE_PROPERTIES.items()}),
     ),
     "ledger_summary": ReadToolSpec(

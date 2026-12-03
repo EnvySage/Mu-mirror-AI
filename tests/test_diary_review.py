@@ -1,0 +1,94 @@
+import json
+
+import pytest
+
+from generated import common_pb2 as common, record_processor_pb2 as pb
+from mirror_core.errors import ContentInvalidError, LlmTimeoutError
+from services.diary_review import run_diary_review
+from services.record_processor import RecordProcessorServicer
+
+
+class Context:
+    def is_active(self):
+        return True
+
+    def time_remaining(self):
+        return 180
+
+
+class Model:
+    def __init__(self, value, finish="stop"):
+        self.value, self.finish = value, finish
+        self.closed = False
+
+    def answer_stream(self, messages, **options):
+        self.prompt = messages[0]["content"]
+        self.options = options
+        try:
+            yield "thinking", "this text never becomes part of the draft"
+            yield "content", json.dumps(self.value, ensure_ascii=False)
+            yield "finish", self.finish
+        finally:
+            self.closed = True
+
+
+def review(model, **kwargs):
+    return run_diary_review(RecordProcessorServicer(), model, pb.ClassifyRequest(**kwargs), Context())
+
+
+def test_core_keeps_punctuation_and_excludes_ancillary_context():
+    model = Model({"items": [{"text": "今天试了相机，太重没买。", "title": "试相机"},
+                             {"text": "晚上整理书单。", "title": "整理书单"}]})
+    result = review(model, content="今天试了相机，太重没买。\n晚上整理书单。", review_phase="core",
+                    reference_date="2026-12-02",
+                    open_todos=[pb.TodoHint(todo_id=9, title="不要发送的待办")])
+    assert [item.content for item in result.items] == ["今天试了相机，太重没买。", "晚上整理书单。"]
+    assert "不要发送的待办" not in model.prompt
+    assert result.review_phase == "core"
+    assert result.items[0].time_substitutions[0].original == "今天"
+    assert model.options["timeout"].read == 30 and model.options["max_retries"] == 0
+    assert "thinking_budget" not in model.options
+
+
+@pytest.mark.parametrize("finish", ["length", "unknown"])
+def test_core_does_not_accept_incomplete_generation(finish):
+    model = Model({"items": [{"text": "试相机。"}]}, finish=finish)
+    with pytest.raises(ContentInvalidError):
+        review(model, content="试相机。", review_phase="core")
+    assert model.closed
+
+
+def test_core_refuses_missing_punctuation_or_facts():
+    with pytest.raises(ContentInvalidError):
+        review(Model({"items": [{"text": "试过相机"}]}), content="试过相机，没买。", review_phase="core")
+
+
+def test_suggestions_only_returns_known_links_and_exact_axes():
+    model = Model({"items": [{"refers_to_todo": {"todo_id": 999, "suggested_status": "COMPLETED"}},
+                             {"refers_to_todo": {"todo_id": 9, "suggested_status": "COMPLETED"}}],
+                   "growth_suggestions": [{"dimension_id": "practice", "points": 1, "reason": "有练习"}]})
+    request = dict(review_phase="suggestions", prepared_segments=["试相机。", "练完一首曲子。"],
+                   open_todos=[pb.TodoHint(todo_id=9, title="练曲子")],
+                   growth_context=common.GrowthContext(axes=[common.GrowthAxis(id="practice")]))
+    result = review(model, **request)
+    assert result.review_phase == "suggestions"
+    assert not result.items[0].HasField("refers_to_todo")
+    assert result.items[1].refers_to_todo.todo_id == 9
+    assert not result.items[1].content
+    assert result.growth_suggestions[0].points == 1
+    with pytest.raises(ContentInvalidError):
+        review(Model({"items": [{}, {}]}), **request)
+
+
+def test_client_cancellation_closes_stream():
+    class Cancelled(Context):
+        def __init__(self):
+            self.calls = 0
+        def is_active(self):
+            self.calls += 1
+            return self.calls == 1
+    model = Model({})
+    with pytest.raises(LlmTimeoutError):
+        run_diary_review(RecordProcessorServicer(), model, pb.ClassifyRequest(
+            review_phase="core", content="测试日记。"), Cancelled())
+    assert model.closed

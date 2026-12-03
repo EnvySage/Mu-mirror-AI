@@ -2,6 +2,12 @@
 
 The Java chat endpoint sends new runs to `graph_v2/live`. Port 10004 serves Graph chat, and port 10003 serves business inference. This runbook covers prerequisites, validation and coordinated release. The historical sections describe the earlier dual-engine releases.
 
+A reaction or restatement of the last message is routed as conversation when it contains no new lookup or action request. Its reply uses the scoped recent conversation to understand what the user is reacting to. A follow-up asking for a new diary detail still reads authorized diary text and attaches a verified quote. One opened diary supports claims about the visit or event it describes.
+
+For emotional conversations, Java can attach a card the account drew on the current Shanghai day. The answer can briefly refer to it after responding to the user's feelings. Card context is used only for the reply. When the server supplies no card context, the answer continues the conversation without drawing conclusions about the user's history.
+
+The discipline checklist uses `get_discipline_day` for a single Shanghai business date. Python forwards the signed run credential to the named Java command using `MIRROR_AGENT_COMMAND_BASE_URL`. Java issues the credential when its `MIRROR_AGENT_COMMAND_HMAC_KEY` has at least 32 bytes. Checklist queries use Java's returned counts and statuses. Checklist tables stay outside the Agent reader role. Explicit same-day completion requests can prepare one `discipline.set_completion` card, which requires user confirmation in Java.
+
 ## 1. Preconditions and data boundary
 
 1. Use a disposable or approved test database and verify the PostgreSQL major version matches the intended deployment. The migration uses pgvector operators/types and `security_barrier` views. The available local Task9 business E2E used PostgreSQL 16.15, but it did not validate these read views; a separate read-only migration/integration check is still required before rollout.
@@ -20,6 +26,8 @@ In October 2026, Java defaulted to `legacy`, with Graph opt-in, an empty canary 
 | Target selection and invalid action requests | Java can return the existing todo selection list; graph_v2 shows a concise question and waits for the user's next message | Target IDs and all operation arguments are revalidated by Java. Python cannot confirm, submit or delete a card. |
 | Custom growth axes, growth ledger, daily summaries and memory forget/edit actions | Preserved in the current Java/Vue product flow; growth adjustment cards and memory-candidate cards are now callable from graph_v2 | Actual local Java→Python→Vue card confirmation and history restoration still require manual acceptance. Keep legacy selected by default until the broader graph_v2 release gates pass. |
 | SSE run receipt and restored chat history | Vue protocol/store support and unit coverage are present | A real local Java→Python→Vue SSE plus history-reload scenario remains an acceptance gate. |
+
+An explicit diary request can contain its body in the same message or supply it immediately after the assistant asks for it. With Java's `prepare_record` tool available, Graph passes the supplied wording and paragraph breaks to the confirmation card, including when intent recognition misses the request or rewrites its body. Ordinary sharing and replies after a different turn do not use this recovery path.
 
 For the current code, use the release order and verification steps below.
 
@@ -80,3 +88,11 @@ The original comparison failed its historical latency gate. These October result
 ## 6. Rollback
 
 Restore the matching Java and AI release artifacts. When the old Java release is the rollback target, restore its compatible AI artifact before restarting Java. Preserve previous and current chat records, receipts and database migrations. Graph-only Java selects Graph directly, so selecting an old engine requires an application rollback.
+
+## Diary recall trial
+
+`MIRROR_DIARY_RECALL_POLICY=evidence` enables the experimental detail read and quote validation on an isolated Agent instance. The default `baseline` uses the existing material policy. `MIRROR_DIARY_RECALL_DIAGNOSTICS=true` emits bounded diagnostic metadata for the Java owner endpoint. The trace contains IDs, dates and outcomes, with no question, answer, diary text or tool parameters.
+
+In the evidence policy, the planner locates diary candidates by literal search. The Agent reads the authorized body itself and checks exact quotes before streaming the answer. For a detail question, only user-specified date, type and mood constraints narrow the results. A short literal phrase from the user can uncover competing occurrences when the first search was too narrow. The V22 history views require the currently authorized sources and their applicable version. Personal statement lookup results remain visible in their original reply and are excluded from later model history.
+
+If the optional embedding configuration is missing, Graph can still use the authorized date and keyword queries.

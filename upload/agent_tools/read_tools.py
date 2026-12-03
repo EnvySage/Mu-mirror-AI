@@ -225,6 +225,18 @@ def _read_record(args, runtime, scope, repos):
     return True, "OK" if chunks else "EMPTY", f"已读取 {len(chunks)} 个已授权记录片段", data, evidence, bool(chunks)
 
 
+def _get_discipline_day(args, runtime, scope, repos):
+    if runtime.command_client is None or not runtime.discipline_read_grant:
+        return False, "UNAUTHORIZED", "本轮未获自律清单读取授权", None, (), False
+    status, data = runtime.command_client.get_discipline_day(runtime, args["date"])
+    if status == 422:
+        return False, "INVALID_ARGS", "只能查看今天或有效的历史日期", None, (), False
+    if status != 200:
+        return False, "UNAVAILABLE", "自律清单暂不可读", None, (), False
+    summary = f"{data['date']} 自律 {data['completed']}/{data['total']} 项完成"
+    return True, "OK", summary, data, (), True
+
+
 def _list_todos(args, runtime, scope, repos):
     limit, offset = args.get("limit", 20), args.get("offset", 0)
     todos = repos.todos.list(scope, status=args.get("status"), limit=limit, offset=offset)
@@ -248,7 +260,8 @@ def _get_stats(args, runtime, scope, repos):
     stats = repos.records.stats(scope, window)
     todos = repos.todos.stats(scope)
     data = {
-        "records": {"count": stats.record_count, "moods": dict(stats.mood_counts)},
+        "records": {"count": stats.record_count, "distinct_dates": stats.distinct_dates,
+                    "moods": dict(stats.mood_counts)},
         "record_window": {"start": _iso(stats.start_at), "end_exclusive": _iso(stats.end_at)},
         "todos": {"count": todos.total, "by_status": dict(todos.by_status)},
         "todo_window": "all currently authorized todos (not date filtered)",
@@ -447,6 +460,7 @@ _HANDLERS = {
     "search_records": _search_records,
     "read_record": _read_record,
     "list_todos": _list_todos,
+    "get_discipline_day": _get_discipline_day,
     "get_stats": _get_stats,
     "ledger_summary": _ledger_summary,
     "list_ledger_flows": _list_ledger_flows,

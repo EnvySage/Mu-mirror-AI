@@ -26,7 +26,7 @@ from generated import common_pb2 as common__pb2
 from generated import mirror_chat_pb2 as mirror__chat__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61gent.proto\x12\x06mirror\x1a\x0c\x63ommon.proto\x1a\x11mirror_chat.proto\"\xa0\x04\n\x0f\x41gentRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\t\x12\x12\n\nsession_id\x18\x03 \x01(\t\x12\x17\n\x0fuser_message_id\x18\x04 \x01(\x03\x12\x10\n\x08question\x18\x05 \x01(\t\x12%\n\nllm_config\x18\x06 \x01(\x0b\x32\x11.mirror.LlmConfig\x12\x31\n\x10\x65mbedding_config\x18\x07 \x01(\x0b\x32\x17.mirror.EmbeddingConfig\x12\x16\n\x0ereference_date\x18\x08 \x01(\t\x12\x10\n\x08timezone\x18\t \x01(\t\x12\x17\n\x0fmax_plan_rounds\x18\n \x01(\x05\x12\x17\n\x0ftotal_budget_ms\x18\x0b \x01(\x03\x12\x16\n\x0eloop_budget_ms\x18\x0c \x01(\x03\x12\x16\n\x0ehalf_life_days\x18\r \x01(\x01\x12\x12\n\x06shadow\x18\x0e \x01(\x08\x42\x02\x18\x01\x12\x15\n\rcommand_grant\x18\x0f \x01(\t\x12!\n\x19\x61uthorized_record_content\x18\x10 \x01(\t\x12\x1b\n\x13\x61llowed_write_tools\x18\x11 \x03(\t\x12\x33\n\x11\x61ssistant_context\x18\x12 \x01(\x0b\x32\x18.mirror.AssistantContext\x12\'\n\rprepare_tools\x18\x13 \x03(\x0b\x32\x10.mirror.ToolSpec\"\x1c\n\tAgentText\x12\x0f\n\x07\x63ontent\x18\x01 \x01(\t\".\n\tAgentMeta\x12\r\n\x05route\x18\x01 \x01(\t\x12\x12\n\ntools_used\x18\x02 \x03(\t\"\xb6\x01\n\x0e\x41gentToolTrace\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x11\n\targs_json\x18\x03 \x01(\t\x12\x0f\n\x07summary\x18\x04 \x01(\t\x12\x0f\n\x07success\x18\x05 \x01(\x08\x12\x0c\n\x04\x63ode\x18\x06 \x01(\t\x12\x12\n\nlatency_ms\x18\x07 \x01(\x03\x12\x17\n\x0f\x61udited_by_java\x18\x08 \x01(\x08\x12\x15\n\rauto_backstop\x18\t \x01(\x08\"F\n\x12\x41gentPrepareAction\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x11\n\targs_json\x18\x03 \x01(\t\"\x94\x01\n\rAgentVaultRef\x12\t\n\x01n\x18\x01 \x01(\x05\x12\x15\n\rvault_item_id\x18\x02 \x01(\x03\x12\x14\n\x0c\x64isplay_name\x18\x03 \x01(\t\x12\x11\n\tfile_type\x18\x04 \x01(\t\x12\x12\n\nsize_bytes\x18\x05 \x01(\x03\x12\x15\n\rdigest_status\x18\x06 \x01(\t\x12\r\n\x05quote\x18\x07 \x01(\t\"K\n\x12\x41gentCreatedRecord\x12\x11\n\trecord_id\x18\x01 \x01(\x03\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x12\n\ncreated_at\x18\x03 \x01(\t\"\xd7\x03\n\x0c\x41gentMetrics\x12\x42\n\x10phase_latency_ms\x18\x01 \x03(\x0b\x32(.mirror.AgentMetrics.PhaseLatencyMsEntry\x12\x1e\n\x11\x66irst_thinking_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x12\x1b\n\x0e\x66irst_delta_ms\x18\x03 \x01(\x03H\x01\x88\x01\x01\x12\x19\n\x0cinput_tokens\x18\x04 \x01(\x03H\x02\x88\x01\x01\x12\x1a\n\routput_tokens\x18\x05 \x01(\x03H\x03\x88\x01\x01\x12\x18\n\x10\x64\x65graded_reasons\x18\x06 \x03(\t\x12=\n\rprompt_hashes\x18\x07 \x03(\x0b\x32&.mirror.AgentMetrics.PromptHashesEntry\x1a\x35\n\x13PhaseLatencyMsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x03:\x02\x38\x01\x1a\x33\n\x11PromptHashesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x42\x14\n\x12_first_thinking_msB\x11\n\x0f_first_delta_msB\x0f\n\r_input_tokensB\x10\n\x0e_output_tokens\"\xcd\x02\n\x0e\x41gentCompleted\x12\x13\n\x0b\x61nswer_text\x18\x01 \x01(\t\x12\x1f\n\x07sources\x18\x02 \x03(\x0b\x32\x0e.mirror.Source\x12)\n\nvault_refs\x18\x03 \x03(\x0b\x32\x15.mirror.AgentVaultRef\x12\x33\n\x0f\x63reated_records\x18\x04 \x03(\x0b\x32\x1a.mirror.AgentCreatedRecord\x12\x13\n\x0bstop_reason\x18\x05 \x01(\t\x12\x0f\n\x07outcome\x18\x06 \x01(\t\x12\x10\n\x08\x66\x61llback\x18\x07 \x01(\x08\x12\x18\n\x10glossary_hit_ids\x18\x08 \x03(\x03\x12\x13\n\x0bplan_rounds\x18\t \x01(\x05\x12\x17\n\x0ftool_call_count\x18\n \x01(\x05\x12%\n\x07metrics\x18\x0b \x01(\x0b\x32\x14.mirror.AgentMetrics\"\x85\x01\n\x0c\x41gentFailure\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x1a\n\x12has_partial_answer\x18\x03 \x01(\x08\x12\x13\n\x0bstop_reason\x18\x04 \x01(\t\x12%\n\x07metrics\x18\x05 \x01(\x0b\x32\x14.mirror.AgentMetrics\"\xdc\x02\n\nAgentEvent\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x0b\n\x03seq\x18\x02 \x01(\x03\x12!\n\x04meta\x18\x03 \x01(\x0b\x32\x11.mirror.AgentMetaH\x00\x12%\n\x08thinking\x18\x04 \x01(\x0b\x32\x11.mirror.AgentTextH\x00\x12\"\n\x05\x64\x65lta\x18\x05 \x01(\x0b\x32\x11.mirror.AgentTextH\x00\x12/\n\rtool_finished\x18\x06 \x01(\x0b\x32\x16.mirror.AgentToolTraceH\x00\x12+\n\tcompleted\x18\x07 \x01(\x0b\x32\x16.mirror.AgentCompletedH\x00\x12&\n\x06\x66\x61iled\x18\x08 \x01(\x0b\x32\x14.mirror.AgentFailureH\x00\x12\x34\n\x0eprepare_action\x18\t \x01(\x0b\x32\x1a.mirror.AgentPrepareActionH\x00\x42\x07\n\x05\x65vent2H\n\x0b\x41gentRunner\x12\x39\n\x08RunAgent\x12\x17.mirror.AgentRunRequest\x1a\x12.mirror.AgentEvent0\x01\x42-\n\x1forg.xianshen.mumirrorb.grpc.genB\nAgentProtob\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0b\x61gent.proto\x12\x06mirror\x1a\x0c\x63ommon.proto\x1a\x11mirror_chat.proto\"\xbf\x04\n\x0f\x41gentRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\t\x12\x12\n\nsession_id\x18\x03 \x01(\t\x12\x17\n\x0fuser_message_id\x18\x04 \x01(\x03\x12\x10\n\x08question\x18\x05 \x01(\t\x12%\n\nllm_config\x18\x06 \x01(\x0b\x32\x11.mirror.LlmConfig\x12\x31\n\x10\x65mbedding_config\x18\x07 \x01(\x0b\x32\x17.mirror.EmbeddingConfig\x12\x16\n\x0ereference_date\x18\x08 \x01(\t\x12\x10\n\x08timezone\x18\t \x01(\t\x12\x17\n\x0fmax_plan_rounds\x18\n \x01(\x05\x12\x17\n\x0ftotal_budget_ms\x18\x0b \x01(\x03\x12\x16\n\x0eloop_budget_ms\x18\x0c \x01(\x03\x12\x16\n\x0ehalf_life_days\x18\r \x01(\x01\x12\x12\n\x06shadow\x18\x0e \x01(\x08\x42\x02\x18\x01\x12\x15\n\rcommand_grant\x18\x0f \x01(\t\x12!\n\x19\x61uthorized_record_content\x18\x10 \x01(\t\x12\x1b\n\x13\x61llowed_write_tools\x18\x11 \x03(\t\x12\x33\n\x11\x61ssistant_context\x18\x12 \x01(\x0b\x32\x18.mirror.AssistantContext\x12\'\n\rprepare_tools\x18\x13 \x03(\x0b\x32\x10.mirror.ToolSpec\x12\x1d\n\x15\x64iscipline_read_grant\x18\x14 \x01(\t\"\x1c\n\tAgentText\x12\x0f\n\x07\x63ontent\x18\x01 \x01(\t\".\n\tAgentMeta\x12\r\n\x05route\x18\x01 \x01(\t\x12\x12\n\ntools_used\x18\x02 \x03(\t\"\xb6\x01\n\x0e\x41gentToolTrace\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x11\n\targs_json\x18\x03 \x01(\t\x12\x0f\n\x07summary\x18\x04 \x01(\t\x12\x0f\n\x07success\x18\x05 \x01(\x08\x12\x0c\n\x04\x63ode\x18\x06 \x01(\t\x12\x12\n\nlatency_ms\x18\x07 \x01(\x03\x12\x17\n\x0f\x61udited_by_java\x18\x08 \x01(\x08\x12\x15\n\rauto_backstop\x18\t \x01(\x08\"F\n\x12\x41gentPrepareAction\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x11\n\targs_json\x18\x03 \x01(\t\"\x94\x01\n\rAgentVaultRef\x12\t\n\x01n\x18\x01 \x01(\x05\x12\x15\n\rvault_item_id\x18\x02 \x01(\x03\x12\x14\n\x0c\x64isplay_name\x18\x03 \x01(\t\x12\x11\n\tfile_type\x18\x04 \x01(\t\x12\x12\n\nsize_bytes\x18\x05 \x01(\x03\x12\x15\n\rdigest_status\x18\x06 \x01(\t\x12\r\n\x05quote\x18\x07 \x01(\t\"K\n\x12\x41gentCreatedRecord\x12\x11\n\trecord_id\x18\x01 \x01(\x03\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x12\n\ncreated_at\x18\x03 \x01(\t\"\x87\x04\n\x0c\x41gentMetrics\x12\x42\n\x10phase_latency_ms\x18\x01 \x03(\x0b\x32(.mirror.AgentMetrics.PhaseLatencyMsEntry\x12\x1e\n\x11\x66irst_thinking_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x12\x1b\n\x0e\x66irst_delta_ms\x18\x03 \x01(\x03H\x01\x88\x01\x01\x12\x19\n\x0cinput_tokens\x18\x04 \x01(\x03H\x02\x88\x01\x01\x12\x1a\n\routput_tokens\x18\x05 \x01(\x03H\x03\x88\x01\x01\x12\x18\n\x10\x64\x65graded_reasons\x18\x06 \x03(\t\x12=\n\rprompt_hashes\x18\x07 \x03(\x0b\x32&.mirror.AgentMetrics.PromptHashesEntry\x12.\n\x0c\x64iary_recall\x18\x08 \x01(\x0b\x32\x18.mirror.DiaryRecallTrace\x1a\x35\n\x13PhaseLatencyMsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x03:\x02\x38\x01\x1a\x33\n\x11PromptHashesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x42\x14\n\x12_first_thinking_msB\x11\n\x0f_first_delta_msB\x0f\n\r_input_tokensB\x10\n\x0e_output_tokens\"\xd3\x01\n\x10\x44iaryRecallTrace\x12\x14\n\x0cproblem_type\x18\x01 \x01(\t\x12\x11\n\tdate_from\x18\x02 \x01(\t\x12\x0f\n\x07\x64\x61te_to\x18\x03 \x01(\t\x12\x1c\n\x14\x63\x61ndidate_record_ids\x18\x04 \x03(\x03\x12&\n\x05reads\x18\x05 \x03(\x0b\x32\x17.mirror.DiaryRecallRead\x12\x10\n\x08\x63overage\x18\x06 \x01(\t\x12\x18\n\x10\x63ited_record_ids\x18\x07 \x03(\x03\x12\x13\n\x0bstop_reason\x18\x08 \x01(\t\"W\n\x0f\x44iaryRecallRead\x12\x11\n\trecord_id\x18\x01 \x01(\x03\x12\x11\n\tchunk_ids\x18\x02 \x03(\x03\x12\x0e\n\x06offset\x18\x03 \x01(\x05\x12\x0e\n\x06status\x18\x04 \x01(\t\"\xcd\x02\n\x0e\x41gentCompleted\x12\x13\n\x0b\x61nswer_text\x18\x01 \x01(\t\x12\x1f\n\x07sources\x18\x02 \x03(\x0b\x32\x0e.mirror.Source\x12)\n\nvault_refs\x18\x03 \x03(\x0b\x32\x15.mirror.AgentVaultRef\x12\x33\n\x0f\x63reated_records\x18\x04 \x03(\x0b\x32\x1a.mirror.AgentCreatedRecord\x12\x13\n\x0bstop_reason\x18\x05 \x01(\t\x12\x0f\n\x07outcome\x18\x06 \x01(\t\x12\x10\n\x08\x66\x61llback\x18\x07 \x01(\x08\x12\x18\n\x10glossary_hit_ids\x18\x08 \x03(\x03\x12\x13\n\x0bplan_rounds\x18\t \x01(\x05\x12\x17\n\x0ftool_call_count\x18\n \x01(\x05\x12%\n\x07metrics\x18\x0b \x01(\x0b\x32\x14.mirror.AgentMetrics\"\x85\x01\n\x0c\x41gentFailure\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x1a\n\x12has_partial_answer\x18\x03 \x01(\x08\x12\x13\n\x0bstop_reason\x18\x04 \x01(\t\x12%\n\x07metrics\x18\x05 \x01(\x0b\x32\x14.mirror.AgentMetrics\"\xdc\x02\n\nAgentEvent\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x0b\n\x03seq\x18\x02 \x01(\x03\x12!\n\x04meta\x18\x03 \x01(\x0b\x32\x11.mirror.AgentMetaH\x00\x12%\n\x08thinking\x18\x04 \x01(\x0b\x32\x11.mirror.AgentTextH\x00\x12\"\n\x05\x64\x65lta\x18\x05 \x01(\x0b\x32\x11.mirror.AgentTextH\x00\x12/\n\rtool_finished\x18\x06 \x01(\x0b\x32\x16.mirror.AgentToolTraceH\x00\x12+\n\tcompleted\x18\x07 \x01(\x0b\x32\x16.mirror.AgentCompletedH\x00\x12&\n\x06\x66\x61iled\x18\x08 \x01(\x0b\x32\x14.mirror.AgentFailureH\x00\x12\x34\n\x0eprepare_action\x18\t \x01(\x0b\x32\x1a.mirror.AgentPrepareActionH\x00\x42\x07\n\x05\x65vent2H\n\x0b\x41gentRunner\x12\x39\n\x08RunAgent\x12\x17.mirror.AgentRunRequest\x1a\x12.mirror.AgentEvent0\x01\x42-\n\x1forg.xianshen.mumirrorb.grpc.genB\nAgentProtob\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -41,31 +41,35 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._loaded_options = None
   _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._serialized_options = b'8\001'
   _globals['_AGENTRUNREQUEST']._serialized_start=57
-  _globals['_AGENTRUNREQUEST']._serialized_end=601
-  _globals['_AGENTTEXT']._serialized_start=603
-  _globals['_AGENTTEXT']._serialized_end=631
-  _globals['_AGENTMETA']._serialized_start=633
-  _globals['_AGENTMETA']._serialized_end=679
-  _globals['_AGENTTOOLTRACE']._serialized_start=682
-  _globals['_AGENTTOOLTRACE']._serialized_end=864
-  _globals['_AGENTPREPAREACTION']._serialized_start=866
-  _globals['_AGENTPREPAREACTION']._serialized_end=936
-  _globals['_AGENTVAULTREF']._serialized_start=939
-  _globals['_AGENTVAULTREF']._serialized_end=1087
-  _globals['_AGENTCREATEDRECORD']._serialized_start=1089
-  _globals['_AGENTCREATEDRECORD']._serialized_end=1164
-  _globals['_AGENTMETRICS']._serialized_start=1167
-  _globals['_AGENTMETRICS']._serialized_end=1638
-  _globals['_AGENTMETRICS_PHASELATENCYMSENTRY']._serialized_start=1456
-  _globals['_AGENTMETRICS_PHASELATENCYMSENTRY']._serialized_end=1509
-  _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._serialized_start=1511
-  _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._serialized_end=1562
-  _globals['_AGENTCOMPLETED']._serialized_start=1641
-  _globals['_AGENTCOMPLETED']._serialized_end=1974
-  _globals['_AGENTFAILURE']._serialized_start=1977
-  _globals['_AGENTFAILURE']._serialized_end=2110
-  _globals['_AGENTEVENT']._serialized_start=2113
-  _globals['_AGENTEVENT']._serialized_end=2461
-  _globals['_AGENTRUNNER']._serialized_start=2463
-  _globals['_AGENTRUNNER']._serialized_end=2535
+  _globals['_AGENTRUNREQUEST']._serialized_end=632
+  _globals['_AGENTTEXT']._serialized_start=634
+  _globals['_AGENTTEXT']._serialized_end=662
+  _globals['_AGENTMETA']._serialized_start=664
+  _globals['_AGENTMETA']._serialized_end=710
+  _globals['_AGENTTOOLTRACE']._serialized_start=713
+  _globals['_AGENTTOOLTRACE']._serialized_end=895
+  _globals['_AGENTPREPAREACTION']._serialized_start=897
+  _globals['_AGENTPREPAREACTION']._serialized_end=967
+  _globals['_AGENTVAULTREF']._serialized_start=970
+  _globals['_AGENTVAULTREF']._serialized_end=1118
+  _globals['_AGENTCREATEDRECORD']._serialized_start=1120
+  _globals['_AGENTCREATEDRECORD']._serialized_end=1195
+  _globals['_AGENTMETRICS']._serialized_start=1198
+  _globals['_AGENTMETRICS']._serialized_end=1717
+  _globals['_AGENTMETRICS_PHASELATENCYMSENTRY']._serialized_start=1535
+  _globals['_AGENTMETRICS_PHASELATENCYMSENTRY']._serialized_end=1588
+  _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._serialized_start=1590
+  _globals['_AGENTMETRICS_PROMPTHASHESENTRY']._serialized_end=1641
+  _globals['_DIARYRECALLTRACE']._serialized_start=1720
+  _globals['_DIARYRECALLTRACE']._serialized_end=1931
+  _globals['_DIARYRECALLREAD']._serialized_start=1933
+  _globals['_DIARYRECALLREAD']._serialized_end=2020
+  _globals['_AGENTCOMPLETED']._serialized_start=2023
+  _globals['_AGENTCOMPLETED']._serialized_end=2356
+  _globals['_AGENTFAILURE']._serialized_start=2359
+  _globals['_AGENTFAILURE']._serialized_end=2492
+  _globals['_AGENTEVENT']._serialized_start=2495
+  _globals['_AGENTEVENT']._serialized_end=2843
+  _globals['_AGENTRUNNER']._serialized_start=2845
+  _globals['_AGENTRUNNER']._serialized_end=2917
 # @@protoc_insertion_point(module_scope)

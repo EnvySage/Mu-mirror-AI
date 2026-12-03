@@ -296,7 +296,9 @@ class TestProtoContract:
         """ChatRequest.tool_results=6（核对现有注释防撞号：question1/history2/chunks3/llm4/glossary5）"""
         fields = {n: f.number for n, f in chat_pb2.ChatRequest.DESCRIPTOR.fields_by_name.items()}
         assert fields == {"question": 1, "history": 2, "chunks": 3, "llm_config": 4,
-                          "glossary": 5, "tool_results": 6, "assistant_context": 7}
+                          "glossary": 5, "tool_results": 6, "assistant_context": 7, "daily_diary_recap": 8}
+        legacy_request = chat_pb2.ChatRequest.FromString(b"\x0a\x03old")
+        assert legacy_request.question == "old" and not legacy_request.daily_diary_recap
 
     def test_shared_inference_rpc_methods(self):
         methods = set(chat_pb2.DESCRIPTOR.services_by_name["MirrorChat"].methods_by_name)

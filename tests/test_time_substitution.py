@@ -216,7 +216,7 @@ class _SpyLlm:
         self._text = text
         self.prompt = ""
 
-    def chat(self, messages, temperature=0.7):
+    def json_task(self, messages, temperature=0.7, *, max_tokens=None):
         self.prompt = messages[0]["content"]
         return self._text
 

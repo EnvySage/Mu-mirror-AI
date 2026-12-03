@@ -1,11 +1,13 @@
 """Run the compiled graph through failures that previously looked like success."""
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 import pytest
 
 from agent_core.runner import run_agent
+from agent_data.history import HistoryMessage
 from tests.agent_v2.agent_fakes import (
-    FakeLlm, FakeRepositories, make_chunk, make_dependencies, make_recall,
+    SESSION_ID, USER_ID, FakeLlm, FakeRepositories, make_chunk, make_dependencies, make_recall,
     make_request, make_vault_item,
 )
 
@@ -32,6 +34,172 @@ def test_optional_tool_error_still_analyzes_existing_authorized_evidence():
     assert terminal.metadata["answer_text"].endswith("记录说明项目已完成[1]。")
     assert terminal.metadata["outcome"] == "partial_answer"
     assert "find_item:UNAVAILABLE" in terminal.metadata["metrics"]["degraded_reasons"]
+
+
+def test_conversation_reaction_keeps_recent_dialogue_without_diary_lookup(monkeypatch):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    question = "原来我是在路上买的牛奶啊，我以为是在摄影店买的"
+    previous = "在摄影店试过相机，牛奶是在回家路上买的[1]。"
+    reply = "对，牛奶是回家路上买的。这两段经历挨得近，容易记到一起。"
+
+    class ConversationLlm(FakeLlm):
+        def chat_stream(self, messages, **kwargs):
+            assert messages[1:] == [
+                {"role": "user", "content": "上个月我去摄影店买了什么"},
+                {"role": "assistant", "content": previous},
+                {"role": "user", "content": question},
+            ]
+            assert "先自然回应" in messages[0]["content"]
+            return super().chat_stream(messages, **kwargs)
+
+    repos = FakeRepositories()
+    now = datetime(2026, 10, 20, tzinfo=timezone.utc)
+    repos.history.messages = [
+        HistoryMessage(902, USER_ID, SESSION_ID, "user", "上个月我去摄影店买了什么", False, now),
+        HistoryMessage(903, USER_ID, SESSION_ID, "assistant", previous, False, now),
+    ]
+    intent = {**FakeLlm().intent, "action_kind": "conversation", "standalone_question": question}
+    llm = ConversationLlm(intent=intent, answer=reply)
+    terminal, events = run(llm, repos, question=question)
+
+    assert terminal.kind == "completed"
+    assert terminal.metadata["answer_text"] == reply
+    assert not terminal.metadata["sources"]
+    assert llm.plan_calls == 0
+    assert all(event.kind != "tool_finished" for event in events)
+
+
+def test_diary_trace_records_executed_reads_without_text(monkeypatch):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_DIAGNOSTICS", "true")
+    intent = {**FakeLlm().intent, "route": "hybrid", "evidence_need": "detail"}
+    llm = FakeLlm(intent=intent, plans=[plan("read_record", {"record_id": 10})])
+    terminal, _ = run(llm, FakeRepositories([make_chunk(text="TRACE_PRIVATE_TEXT")]))
+    trace = terminal.metadata["metrics"]["diary_recall"]
+    assert trace["candidate_record_ids"] == [10]
+    assert trace["reads"] == [{"record_id": 10, "chunk_ids": [1], "offset": 0, "status": "full"}]
+    assert trace["cited_record_ids"] == [10]
+    assert "TRACE_PRIVATE_TEXT" not in str(trace)
+
+
+def test_diary_detail_opens_body_and_cites_the_verified_tail(monkeypatch):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    reason = "我没买那把琴，因为琴颈太粗了。"
+    body = "开头只提到去试琴。" * 19 + reason
+    question = "上次为什么没买那把琴？"
+    intent = {**FakeLlm().intent, "route": "hybrid", "standalone_question": question,
+              "evidence_need": "detail"}
+    llm = FakeLlm(intent=intent, plans=[plan("search_records", {"query": "试琴"})],
+                  answer=f"因为琴颈太粗了[1]。\n<diary_quote>{reason}</diary_quote>")
+    repos = FakeRepositories([make_chunk(text=body)])
+    repos.records.search_vector = lambda *args, **kwargs: []
+    terminal, events = run(llm, repos, question=question)
+    assert any(item.kind == "tool_finished" and item.metadata["tool"] == "read_record" for item in events)
+    assert "因为琴颈太粗了" in terminal.metadata["answer_text"]
+    assert "<diary_quote>" not in terminal.metadata["answer_text"]
+    source, = terminal.metadata["sources"]
+    assert source.quote == reason
+    assert source.quote_start_cp == body.index(reason)
+
+
+def test_diary_detail_can_read_without_a_configured_local_embedding_model(monkeypatch):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    question = "为什么试琴之后没买？"
+    reason = "试琴之后没买，因为琴颈太粗了。"
+    intent = {**FakeLlm().intent, "route": "hybrid", "standalone_question": question,
+              "evidence_need": "detail"}
+    llm = FakeLlm(intent=intent, plans=[plan("search_records", {"query": "试琴"})],
+                  answer=f"因为琴颈太粗了[1]。<diary_quote>{reason}</diary_quote>")
+    request = make_request(question=question, embedding=False)
+    request.embedding_config.source = "local"
+    dependencies = replace(make_dependencies(llm, FakeRepositories([make_chunk(text=reason)])),
+                           embedding_factory=None)
+
+    events = list(run_agent(request, dependencies))
+
+    terminal = events[-1]
+    assert terminal.kind == "completed"
+    assert terminal.metadata["sources"][0].quote == reason
+    assert "embedding_unavailable:missing_client" in terminal.metadata["metrics"]["degraded_reasons"]
+
+
+def test_diary_detail_stops_planning_and_repairs_the_missing_detail_message(monkeypatch):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    question = "我上次为什么没买那把琴？"
+    intent = {**FakeLlm().intent, "route": "hybrid", "standalone_question": question,
+              "evidence_need": "detail"}
+
+    class MissingDetailLlm(FakeLlm):
+        def chat_stream(self, messages, **kwargs):
+            return super().chat_stream(messages, **kwargs) if "read-only planner for Mirror" in messages[0]["content"] else iter([
+                ("content", "```xml\n<diary_missing/>\n```" if "重新回答原问题" in messages[-1]["content"]
+                 else "日记提到试琴，但是没有写原因。")
+            ])
+
+    planner = json.dumps({"calls": [{"tool": "search_records", "args": {"query": "试了琴"}},
+                                    {"tool": "list_ledger_flows", "args": {}}], "done": False})
+    llm = MissingDetailLlm(intent=intent, plans=[planner])
+    terminal, events = run(llm, FakeRepositories([make_chunk(text="我试了琴，最后没买。")]), question=question)
+    assert terminal.kind == "completed"
+    assert "没有写到" in terminal.metadata["answer_text"]
+    assert [event.metadata["tool"] for event in events if event.kind == "tool_finished"] == ["search_records", "read_record"]
+    assert terminal.metadata["sources"] == []
+
+
+@pytest.mark.parametrize("planner_query", ["没参加南桥摄影社活动", "南桥摄影社的活动"])
+def test_diary_detail_checks_a_short_literal_phrase_after_a_narrow_query(monkeypatch, planner_query):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    question = "我为什么没有参加南桥摄影社的活动？"
+    intent = {**FakeLlm().intent, "route": "hybrid", "standalone_question": question, "content_type": "social",
+              "evidence_need": "detail"}
+    llm = FakeLlm(intent=intent, plans=[plan("search_records", {"query": planner_query, "content_type": "social"})])
+    repos = FakeRepositories([make_chunk(record_id=10, text="南桥摄影社的外拍我没去，跟预约时间撞了。"),
+                              make_chunk(chunk_id=2, record_id=11, text="这一场南桥摄影社的活动我也没去。")])
+    repos.records.search_vector = lambda *args, **kwargs: []
+    actual_search = repos.records.search
+    repos.records.search = lambda scope, filters=None, **options: (
+        [] if getattr(filters, "content_type", None) else actual_search(scope, filters, **options)
+    )
+    terminal, events = run(llm, repos, question=question)
+    assert terminal.metadata["outcome"] == "clarification"
+    assert "不止一篇" in terminal.metadata["answer_text"]
+    assert not any(event.kind == "tool_finished" and event.metadata["tool"] == "read_record" for event in events)
+
+
+def test_personal_statement_reply_is_displayed_without_becoming_history_evidence():
+    question = "你记得我什么偏好？"
+    intent = {**FakeLlm().intent, "standalone_question": question, "evidence_need": "personal"}
+    terminal, _ = run(FakeLlm(intent=intent), FakeRepositories(), question=question)
+    assert terminal.kind == "completed"
+    assert "已确认称呼或偏好" in terminal.metadata["answer_text"]
+    assert terminal.metadata["outcome"] == "answer"
+    assert terminal.metadata["fallback"]
+
+
+@pytest.mark.parametrize("outcome", ["missing", "unverified", "withdrawn"])
+def test_diary_detail_only_publishes_current_evidence(monkeypatch, outcome):
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
+    question = "为何没有买琴？"
+    body = "试了琴，最后没买。"
+    intent = {**FakeLlm().intent, "route": "hybrid", "standalone_question": question,
+              "evidence_need": "detail"}
+    answer = "<diary_missing/>" if outcome == "missing" else "太贵了[1]。<diary_quote>这把琴太贵了。</diary_quote>"
+    if outcome == "withdrawn":
+        answer = "最后没买[1]。<diary_quote>试了琴，最后没买。</diary_quote>"
+    llm = FakeLlm(intent=intent, plans=[plan("search_records", {"query": "琴"})], answer=answer)
+    repos = FakeRepositories([make_chunk(text=body)])
+    if outcome == "withdrawn":
+        checks = iter([{1: body}, {}])
+        repos.records.current_segments = lambda *args: next(checks)
+    terminal, events = run(llm, repos, question=question)
+    if outcome == "missing":
+        assert terminal.metadata["sources"] == []
+        assert "没有写到" in terminal.metadata["answer_text"]
+    else:
+        assert terminal.kind == "failed"
+        assert terminal.metadata["code"] == (
+            "DIARY_SOURCE_CHANGED" if outcome == "withdrawn" else "OUTPUT_EVIDENCE_MISSING"
+        )
+        assert not [item for item in events if item.kind == "delta"]
 
 
 def test_multiple_file_candidates_clarify_without_answer_model():

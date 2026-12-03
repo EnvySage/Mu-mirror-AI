@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import time
@@ -20,7 +21,7 @@ from generated import agent_pb2, agent_pb2_grpc, common_pb2
 from server import build_agent_server, build_inference_server
 from services.agent_service import AgentRunnerServicer
 from agent_tools.command_client import CommandResult
-from tests.agent_v2.agent_fakes import FakeLlm, FakeRepositories, make_dependencies, make_request
+from tests.agent_v2.agent_fakes import FakeLlm, FakeRepositories, make_chunk, make_dependencies, make_request
 
 
 TOKEN = "test-agent-internal-token"
@@ -87,6 +88,52 @@ def test_authenticated_grpc_events_use_run_id_monotonic_seq_and_one_terminal():
     assert {event.run_id for event in events} == {"grpc-run-9"}
     assert [event.WhichOneof("event") for event in events].count("completed") == 1
     assert events[-1].completed.answer_text == "你好。"
+
+
+@pytest.mark.parametrize("trial", range(3))
+def test_diary_policy_comparison_retains_tail_quote_position_on_wire(monkeypatch, trial):
+    total = {}
+    question = "上次为什么没买那把琴？"
+    reason = "试琴之后没买，因为琴颈太粗了。"
+    body = "那天先到店里看了几把琴。" * 17 + reason
+    monkeypatch.setenv("MIRROR_DIARY_RECALL_DIAGNOSTICS", "true")
+
+    class ControlledAnswer(FakeLlm):
+        def chat_stream(self, messages, **kwargs):
+            prompt = messages[0]["content"]
+            if "read-only planner for Mirror" not in prompt:
+                self.answer = (f"因为琴颈太粗了[1]。<diary_quote>{reason}</diary_quote>"
+                               if reason in prompt else "我查到了去看琴的记录，摘录没有给出原因[1]。")
+            return super().chat_stream(messages, **kwargs)
+
+    for policy in ("baseline", "evidence"):
+        monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", policy)
+        intent = {**FakeLlm().intent, "route": "hybrid", "evidence_need": "detail",
+                  "standalone_question": question}
+        llm = ControlledAnswer(intent=intent, plans=[json.dumps(
+            {"calls": [{"tool": "search_records", "args": {"query": "看了几把琴"}}], "done": True})])
+        repositories = FakeRepositories([make_chunk(text=body)])
+        repositories.records.search_vector = lambda *args, **kwargs: []
+        servicer = AgentRunnerServicer(internal_token=TOKEN, dependencies=make_dependencies(llm, repositories))
+        server, _, port = build_agent_server(port=0, servicer=servicer)
+        server.start()
+        try:
+            events = _run_channel(make_request(run_id=f"{policy}-{trial}", question=question), port)
+            assert events[-1].HasField("completed")
+            total[policy] = events[-1].completed
+        finally:
+            server.stop(0)
+            servicer.close()
+
+    old, new = total["baseline"], total["evidence"]
+    assert "没有给出原因" in old.answer_text and not old.metrics.diary_recall.reads
+    assert "琴颈太粗" in new.answer_text and "<diary_quote>" not in new.answer_text
+    source, = new.sources
+    assert source.quote == reason and source.chunk_id == 1 and source.quote_start_cp == body.index(reason)
+    assert new.metrics.diary_recall.coverage == "full"
+    assert new.metrics.diary_recall.reads[0].record_id == 10
+    assert body not in str(new.metrics.diary_recall)
+
 
 
 def test_agent_server_keeps_a_hard_two_rpc_limit():

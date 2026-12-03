@@ -134,12 +134,15 @@ class AgentRunnerServicer(agent_grpc.AgentRunnerServicer):
             completed = output.completed
             completed.answer_text = str(metadata.get("answer_text", ""))
             for source in metadata.get("sources", ()) or ():
-                completed.sources.add(
+                wire = completed.sources.add(
                     record_id=int(getattr(source, "record_id", 0) or 0),
                     quote=str(getattr(source, "quote", "")),
                     date=str(getattr(source, "date", "") or ""),
                     n=int(getattr(source, "n", 0) or 0),
                 )
+                if getattr(source, "chunk_id", None) is not None and source.quote_start_cp is not None:
+                    wire.chunk_id = source.chunk_id
+                    wire.quote_start_cp = source.quote_start_cp
             for reference in metadata.get("vault_refs", ()) or ():
                 item_id = int(getattr(reference, "vault_item_id", 0) or 0)
                 item = vault_metadata.get(item_id, {})
@@ -171,6 +174,8 @@ class AgentRunnerServicer(agent_grpc.AgentRunnerServicer):
                 completed.metrics.degraded_reasons.extend(str(value) for value in metrics.get("degraded_reasons", ()) or ())
                 for key, value in (metrics.get("prompt_hashes", {}) or {}).items():
                     completed.metrics.prompt_hashes[str(key)] = str(value)
+                if metrics.get("diary_recall"):
+                    completed.metrics.diary_recall.CopyFrom(pb2.DiaryRecallTrace(**metrics["diary_recall"]))
         elif event.kind == "failed":
             output.failed.code = str(metadata.get("code", "AGENT_ERROR"))
             output.failed.message = str(metadata.get("message", "本轮处理失败"))
@@ -181,6 +186,8 @@ class AgentRunnerServicer(agent_grpc.AgentRunnerServicer):
                 output.failed.metrics.degraded_reasons.extend(
                     str(value) for value in metrics.get("degraded_reasons", ()) or ()
                 )
+                if metrics.get("diary_recall"):
+                    output.failed.metrics.diary_recall.CopyFrom(pb2.DiaryRecallTrace(**metrics["diary_recall"]))
         else:
             return None
         return output

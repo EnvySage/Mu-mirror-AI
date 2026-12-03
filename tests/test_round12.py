@@ -229,7 +229,8 @@ class TestPromptSemantics:
         assert "累计画像" in text                      # 语义声明：截至本月的累计画像
         assert "承续" in text                          # 承续上月镜子
         assert "唯一真源" in text                      # stats_facts 唯一真源
-        assert "不从上一份镜子继承旧说法" in text       # 不继承旧说法
+        assert "有本期记录或当前业务事实支持" in text
+        assert "从未完成列表消失不足以判断结果" in text
         assert "本月完成" in text                      # 日记未提但实况完成 → 写"本月完成"
         assert "首份镜子" in text                      # genesis 语义
         assert "不虚构历史事实" in text

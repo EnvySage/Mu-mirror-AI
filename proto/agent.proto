@@ -29,6 +29,7 @@ message AgentRunRequest {
   repeated string allowed_write_tools = 17;
   AssistantContext assistant_context = 18;
   repeated ToolSpec prepare_tools = 19;
+  string discipline_read_grant = 20; // Short-lived grant scoped to the current run's single-day query.
 }
 message AgentText { string content = 1; }
 message AgentMeta { string route = 1; repeated string tools_used = 2; }
@@ -70,6 +71,23 @@ message AgentMetrics {
   optional int64 output_tokens = 5;
   repeated string degraded_reasons = 6;
   map<string, string> prompt_hashes = 7;
+  DiaryRecallTrace diary_recall = 8;
+}
+message DiaryRecallTrace {
+  string problem_type = 1;
+  string date_from = 2;
+  string date_to = 3;
+  repeated int64 candidate_record_ids = 4;
+  repeated DiaryRecallRead reads = 5;
+  string coverage = 6;
+  repeated int64 cited_record_ids = 7;
+  string stop_reason = 8;
+}
+message DiaryRecallRead {
+  int64 record_id = 1;
+  repeated int64 chunk_ids = 2;
+  int32 offset = 3;
+  string status = 4;
 }
 message AgentCompleted {
   string answer_text = 1;

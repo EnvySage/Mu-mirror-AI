@@ -55,6 +55,30 @@ class CommandClient:
         self._receipt_timeout = min(RECEIPT_TIMEOUT_SECONDS, max(0.001, float(receipt_timeout)))
         self._clock = clock
 
+    def get_discipline_day(self, runtime: Any, day: str) -> tuple[int, dict]:
+        """Fetch a single business date through the run-scoped Java command."""
+        from datetime import date
+
+        grant = getattr(runtime, "discipline_read_grant", None)
+        if not isinstance(grant, str) or not grant:
+            return 403, {}
+        if day != "today" and date.fromisoformat(day).isoformat() != day:
+            raise ValueError("自律日期须为有效的 YYYY-MM-DD")
+        run_id = UUID(str(runtime.run_id))
+        remaining = _remaining_seconds(runtime, self._clock)
+        if remaining <= 0:
+            raise TimeoutError("自律清单查询已超时")
+        endpoint = f"{self._base_url}/api/internal/agent/commands/discipline-day/{day}?runId={run_id}"
+        status, body = self._request(
+            "GET", endpoint, {"X-Mirror-Command-Grant": grant}, None, min(self._receipt_timeout, remaining),
+        )
+        if status != 200:
+            return status, {}
+        result = json.loads(body)
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise ValueError("自律清单响应无效")
+        return status, result
+
     def create_record(self, runtime: Any, content: str) -> CommandResult:
         """Submit exactly the Java-authorized original content using its fixed call slot."""
         run_id = getattr(runtime, "run_id", "")

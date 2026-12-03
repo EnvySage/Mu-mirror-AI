@@ -6,7 +6,7 @@ import json
 import hashlib
 import time
 from dataclasses import replace
-from datetime import datetime, time as day_time
+from datetime import datetime, time as day_time, timedelta
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -15,7 +15,10 @@ from langgraph.config import get_stream_writer
 from langgraph.runtime import Runtime
 
 from agent_core.evidence import assign_citations, merge_evidence
-from agent_core.material import answer_evidence, assess_material, has_material
+from agent_core.diary_recall import diary_candidates, diary_detail_material
+from agent_core.recall_trace import diary_trace
+from agent_core.personal_statements import personal_answer
+from agent_core.material import MaterialDecision, answer_evidence, assess_material, has_material
 from agent_core.retrieval import retrieve
 from agent_core.runner import AgentAbort, MAX_CALLS_PER_ROUND, check_control
 from agent_core.types import AgentState, CreatedRecord, RuntimeContext, ToolCall, ToolObservation
@@ -47,6 +50,7 @@ def understand(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
     if prepared is None:
         raise RuntimeError("prepared context is missing")
     result = intent_service.understand(state.question, prepared, context)
+    _capture_trace(context, replace(state, intent=result, action_kind=result.action_kind))
     return {
         "intent": result,
         "standalone_question": result.standalone_question,
@@ -56,6 +60,8 @@ def understand(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
 
 
 def route_action(state: AgentState) -> str:
+    if state.action_kind == "read" and state.intent and state.intent.evidence_need in {"personal", "discipline"}:
+        return "synthesize"
     if state.action_kind == "read":
         return "retrieve"
     if state.action_kind == "clarification":
@@ -115,9 +121,11 @@ def retrieve_evidence(state: AgentState, runtime: Runtime[RuntimeContext]) -> di
         check_control(context)
         return {"retrieval_summary": "初始检索暂不可用，可以通过只读工具继续核对；不表示未找到资料。",
                 "degraded_reasons": ["initial_retrieval:UNAVAILABLE"]}
+    candidate_evidence = merge_evidence((), result.evidence)
+    _capture_trace(context, replace(state, evidence=candidate_evidence))
     return {
         "route": result.route,
-        "evidence": merge_evidence((), result.evidence),
+        "evidence": candidate_evidence,
         "retrieval_summary": result.summary,
         "degraded_reasons": [result.degradation_reason] if result.degradation_reason else [],
     }
@@ -137,11 +145,17 @@ def plan(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
         return {"pending_calls": [], "pending_auto_backstop": [], "stop_reason": "planner_error", "error_code": "LLM_MISSING"}
 
     step = state.plan_rounds + 1
+    diary_detail = _diary_detail(state, context)
+    read_tools = [tool for tool in get_read_tool_specs()
+                  if tool["name"] != "get_discipline_day"
+                  or (context.discipline_read_grant and context.command_client is not None)]
+    if diary_detail:
+        read_tools = [spec for spec in read_tools if spec["name"] == "search_records"]
     messages = answer_service.build_agent_plan_messages(
         state.standalone_question or state.question,
         state.history_plan,
         state.glossary,
-        get_read_tool_specs(),
+        read_tools,
         state.observations,
         retrieval_summary=state.retrieval_summary,
         evidence=state.evidence,
@@ -157,7 +171,7 @@ def plan(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
     try:
         planner = getattr(context.llm, "plan", None)
         if callable(planner):
-            parsed = planner(messages, get_read_tool_specs(), protocol=context.planning_protocol,
+            parsed = planner(messages, read_tools, protocol=context.planning_protocol,
                              timeout=timeout, max_retries=0)
         else:
             stream = context.llm.chat_stream(
@@ -209,10 +223,13 @@ def plan(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
         if not isinstance(raw, dict) or not isinstance(raw.get("tool"), str):
             return _invalid_plan(state, step)
         tool = raw["tool"]
+        if diary_detail and tool != "search_records":
+            continue
         args = raw.get("args", {})
         if not isinstance(args, dict):
             return _invalid_plan(state, step)
-        args = dict(args)
+        args = ({key: value for key, value in args.items() if key in {"query", "limit", "offset"}}
+                if diary_detail else dict(args))
         auto_backstop = False
         if tool == "recall_item" and not args.get("vault_item_id"):
             candidate_ids = _candidate_ids(state.observations)
@@ -304,6 +321,7 @@ def act(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
         retry_plan = retry_plan or observation.code in {"UNKNOWN", "INVALID_ARGS"}
         observations.append(observation)
         evidence = merge_evidence(evidence, observation.evidence)
+        _capture_trace(context, replace(state, evidence=evidence, observations=observations))
         count += 1
         emit(
             runtime,
@@ -339,6 +357,8 @@ def after_observe(state: AgentState, runtime: Runtime[RuntimeContext]) -> str:
         return "backstop"
     if state.backstop_attempted:
         return "backstop"
+    if _diary_detail(state, runtime.context) and diary_candidates(state):
+        return "set_done"
     if state.retry_plan:
         return "plan" if state.plan_rounds < runtime.context.max_plan_rounds else "set_max_rounds"
     if state.final_batch:
@@ -374,7 +394,13 @@ def set_total_deadline(state: AgentState) -> dict[str, Any]:
 
 def backstop(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
     context = runtime.context
-    decision = assess_material(state)
+    day_count = _diary_day_count_args(state, context)
+    if day_count and not _diary_day_count(state, day_count):
+        decision = MaterialDecision("read", tool="get_stats", args=day_count)
+    elif day_count:
+        decision = MaterialDecision("sufficient")
+    else:
+        decision = diary_detail_material(state) if _diary_detail(state, context) else assess_material(state)
     update = {"backstop_attempted": True, "pending_calls": [], "pending_auto_backstop": [],
               "material_status": decision.status, "material_note": decision.note}
     if decision.status != "read":
@@ -413,33 +439,154 @@ def after_backstop(state: AgentState) -> str:
         return "finalize"
     if state.material_status == "ambiguous":
         return "clarify"
-    if state.action_kind == "read" and state.material_status == "missing":
+    if state.action_kind == "read" and state.material_status in {"missing", "empty", "failed"}:
         return "fallback"
     return "synthesize"
+
+
+def _diary_detail(state, context):
+    return (context.diary_recall_policy == "evidence" and state.intent is not None
+            and state.intent.action_kind == "read" and state.intent.evidence_need == "detail"
+            and state.intent.file_query_mode == "none")
+
+
+def _diary_day_count_args(state, context):
+    intent = state.intent
+    if (context.diary_recall_policy != "evidence" or intent is None or intent.evidence_need != "overview"
+            or intent.content_type or intent.moods or not any(unit in state.question for unit in ("几天", "多少天"))
+            or not any(term in state.question for term in ("写日记", "写了几天日记", "记日记", "写了多少天日记"))):
+        return None
+    window = intent.time_window
+    if window and window.start and window.end:
+        return {"date_from": window.start.date().isoformat(),
+                "date_to": (window.end - timedelta(microseconds=1)).date().isoformat()}
+    return None
+
+
+def _diary_day_count(state, expected):
+    end_exclusive = (state.intent.time_window.end.date()).isoformat()
+    for item in reversed(state.observations):
+        if item.tool != "get_stats" or not item.success or not isinstance(item.data, dict):
+            continue
+        window = item.data.get("record_window") or {}
+        if (str(window.get("start"))[:10] == expected["date_from"]
+                and str(window.get("end_exclusive"))[:10] == end_exclusive):
+            return item.data.get("records")
+    return None
+
+
+def _sources_current(context, items):
+    repository = getattr(context.repositories, "records", None)
+    latest = getattr(repository, "current_segments", None)
+    diary = [item for item in items if item.kind == "diary" and item.chunk_id is not None]
+    if not diary or latest is None:
+        return True
+    try:
+        segments = latest(context.read_scope, list(dict.fromkeys(item.chunk_id for item in diary)))
+    except Exception:
+        check_control(context)
+        return False
+    return all(item.chunk_id in segments and segments[item.chunk_id].startswith(item.text) for item in diary)
+
+
+def _discipline_answer(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
+    intent = state.intent
+    expression = intent.time_expression
+    window = intent.time_window
+    if expression.kind == "none":
+        day = "today"
+    elif expression.kind == "day" and window and window.start:
+        day = window.start.date().isoformat()
+    else:
+        answer = "请给我一个日期，我可以查看那一天的自律清单。"
+        emit(runtime, "delta", answer)
+        return {"answer": answer, "outcome": "clarification"}
+
+    call = ToolCall(uuid4().hex, "get_discipline_day", {"date": day})
+    observation = execute_read_tool(call, runtime.context)
+    check_control(runtime.context)
+    emit(runtime, "tool_finished", call_id=call.call_id, tool=call.tool, args_json=json.dumps(call.args),
+         summary=observation.summary, success=observation.success, code=observation.code,
+         latency_ms=observation.latency_ms or 0)
+    data = observation.data or {}
+    if not observation.success:
+        answer = observation.summary + "。"
+    elif not data["total"]:
+        answer = f"{data['date']} 没有自律任务。"
+    else:
+        answer = f"{data['date']} 的自律清单已完成 {data['completed']}/{data['total']} 项。"
+        for item in data["items"]:
+            title = item["title"]
+            mark = "已完成" if item["completed"] else "未完成"
+            answer += f"\n- {title}（{mark}）"
+    emit(runtime, "delta", answer)
+    return {"answer": answer, "outcome": "answer", "tool_call_count": 1}
 
 
 def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, Any]:
     context = runtime.context
     check_control(context)
-    evidence, clipped = answer_evidence(state.evidence)
+    if state.intent and state.intent.evidence_need == "discipline":
+        return _discipline_answer(state, runtime)
+    if state.intent and state.intent.evidence_need == "personal":
+        answer = personal_answer(state, context)
+        check_control(context)
+        emit(runtime, "delta", answer)
+        # Display the current lookup, but keep it out of later model history after a revision or withdrawal.
+        return {"answer": answer, "sources": [], "vault_refs": [], "outcome": "answer", "fallback": True}
+    day_count = _diary_day_count_args(state, context)
+    if day_count:
+        counts = _diary_day_count(state, day_count)
+        if counts and type(counts.get("distinct_dates")) is int:
+            answer = (f"{day_count['date_from']} 至 {day_count['date_to']}，"
+                      f"已授权日记覆盖 {counts['distinct_dates']} 天，共 {counts['count']} 篇。")
+        else:
+            answer = "这次未能完成授权日记的日期统计。"
+        emit(runtime, "delta", answer)
+        return {"answer": answer, "sources": [], "vault_refs": [], "outcome": "answer"}
+    diary_detail = _diary_detail(state, context)
+    targets = set(diary_candidates(state)) if diary_detail else None
+    answer_material = (state.evidence if targets is None else
+                       [item for item in state.evidence if item.origin == "read_record" and item.record_id in targets])
+    visible_items = (answer_material if diary_detail else
+                     [*answer_material, *(item for observation in state.observations for item in observation.evidence)])
+    if not _sources_current(context, visible_items):
+        return {"stop_reason": "read_error", "error_code": "DIARY_SOURCE_CHANGED",
+                "error_message": "日记来源暂时无法核对，先前读取的内容不会用于本轮回答。"}
+    evidence, clipped = answer_evidence(answer_material)
     index = assign_citations(evidence)
+    complete_diary = diary_detail and state.material_status == "body_complete" and not clipped
     material_note = state.material_note
     if clipped:
         material_note = "文章较长，本轮上下文只包含部分正文；以下分析仅依据已读取片段，不能代表全文。"
-    partial = bool(clipped or state.material_status == "partial" or any(
+    partial = bool(clipped or state.material_status == "partial" or (not diary_detail and any(
         item.code in {"UNAVAILABLE", "TIMEOUT"} for item in state.observations
-    ))
+    )))
     messages = answer_service.build_agent_answer_messages(
         state.question,
-        state.history_answer,
+        () if diary_detail else state.history_answer,
         evidence,
-        state.observations,
+        () if diary_detail else state.observations,
         citation_index=index,
         glossary=(state.prepared_context.glossary_matched if state.prepared_context else ()),
         assistant_context=answer_service.assistant_context_text(context.assistant_context, include_divination=True),
     )
+    if state.action_kind == "conversation":
+        messages[0]["content"] += (
+            "\n这是对话回合。结合最近对话，先自然回应用户这句话里的发现、纠正或感受。"
+            "回应用户已经说出的信息，可以用上一轮理解指代；不要从旧回复带入用户这句没提到的新日记事实。"
+            "没有查询请求时，不汇报检索、不贴旧引用，也不强行追问。"
+        )
     if material_note or partial:
         messages[0]["content"] += "\n材料限制（必须在分析中保留）：" + (material_note or "部分补充工具失败，仅根据已有证据分析。")
+    if diary_detail:
+        messages[0]["content"] += (
+            "\n这是日记细节题。只依据编号正文作答并用 [n] 引用。"
+            "答案的时间和事件范围不得超过实际读到的正文；单篇日记只支持对这篇记载的判断。"
+            "为每个引用在末尾附 <diary_quote>逐字复制的支持原句</diary_quote>，保留否定和转折。"
+            + ("已读完的可读正文没有写答案时，只输出 <diary_missing/>。"
+               if complete_diary else "本轮只读到部分材料，不得断言整篇没有写。")
+        )
     now = context.clock() if context.clock is not None else time.monotonic()
     deadline = min(context.deadline, now + context.answer_budget_ms / 1000.0) if context.deadline is not None else (
         now + context.answer_budget_ms / 1000.0
@@ -452,8 +599,8 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
     failure_code = ""
     failure_message = ""
     output_metadata = {}
-    if partial:
-        prefix = (material_note or "部分补充资料暂时无法读取，以下依据已取得的资料分析。") + "\n\n"
+    prefix = (material_note or "部分补充资料暂时无法读取，以下依据已取得的资料分析。") + "\n\n" if partial else ""
+    if prefix and not diary_detail:
         answer.append(prefix)
         emit(runtime, "delta", prefix)
     stream = answer_service.stream_agent_answer(
@@ -466,6 +613,8 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
         timeout=timeout,
         deadline=deadline,
         clock=context.clock,
+        verify_diary_quotes=diary_detail,
+        complete_diary=complete_diary,
     )
     try:
         for event in stream:
@@ -473,8 +622,12 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
             if event.kind == "thinking":
                 emit(runtime, "thinking", event.content)
             elif event.kind == "delta":
-                answer.append(event.content)
-                emit(runtime, "delta", event.content)
+                if diary_detail and not _sources_current(context, answer_material):
+                    return {"stop_reason": "read_error", "error_code": "DIARY_SOURCE_CHANGED",
+                            "error_message": "日记来源已变化，本轮回答未采用先前读取的内容。"}
+                content = prefix + event.content if diary_detail else event.content
+                answer.append(content)
+                emit(runtime, "delta", content)
             elif event.kind == "done":
                 accepted = True
                 sources = event.sources
@@ -633,7 +786,7 @@ def finalize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, A
             stop_reason=state.stop_reason,
             plan_rounds=state.plan_rounds,
             tool_call_count=state.tool_call_count,
-            metrics=_metrics(state),
+            metrics=_metrics(state, context),
         )
         return {}
 
@@ -655,7 +808,7 @@ def finalize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str, A
         glossary_hit_ids=list(prepared.matched_ids) if prepared is not None else [],
         plan_rounds=state.plan_rounds,
         tool_call_count=state.tool_call_count,
-        metrics=_metrics(state),
+        metrics=_metrics(state, context),
     )
     return {"stop_reason": state_reason}
 
@@ -691,8 +844,19 @@ def _safe_vault_metadata(data: Any) -> list[dict[str, Any]]:
     return safe
 
 
-def _metrics(state: AgentState) -> dict[str, Any]:
-    return {"degraded_reasons": list(dict.fromkeys(state.degraded_reasons)),
+def _capture_trace(context, state):
+    if context.recall_diagnostics is not None:
+        trace = diary_trace(state)
+        if trace:
+            previous = context.recall_diagnostics.get("candidate_record_ids", [])
+            trace["candidate_record_ids"] = list(dict.fromkeys(previous + trace["candidate_record_ids"]))[:20]
+            context.recall_diagnostics.update(trace)
+
+
+def _metrics(state: AgentState, context) -> dict[str, Any]:
+    _capture_trace(context, state)
+    return {**({"diary_recall": context.recall_diagnostics} if context.recall_diagnostics else {}),
+            "degraded_reasons": list(dict.fromkeys(state.degraded_reasons)),
             "prompt_hashes": state.prompt_hashes,
             "diagnostics": {"planning_protocol": state.planning_protocol,
                             "plan_finish_reason": state.plan_finish_reason,

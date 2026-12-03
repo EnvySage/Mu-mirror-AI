@@ -10,6 +10,7 @@
 | [README](../README.md) | 服务概览、gRPC 接口、启动与部署 |
 | [AGENTS](../AGENTS.md) | 仓库级 Agent 约束 |
 | [LangGraph 对话实施记录](2026-10-25-langgraph-chat-implementation.md) | 2026-10-25 的实现记录、工具契约和历史验收 |
+| [日记作者验收](../eval/diary_author/README.md) | 固定样例、硬条件、对话和摘要的作者盲评 |
 | [Agent v2 rollout](agent-v2-rollout.md) | Graph 单链路发布、只读视图与回滚 |
 | [历史摘要](HISTORY.md) | 已归档设计与一次性记录的一页摘要 |
 | [选择性索引真实模型验收归档](archive/integration/2026-11-13-record-selective-index-real-model.md) | 固定 12 例合成输入的历史分类验收与验证边界 |

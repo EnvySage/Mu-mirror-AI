@@ -11,6 +11,7 @@ from generated import record_processor_pb2 as pb2
 from generated import record_processor_pb2_grpc as pb2_grpc
 
 from mirror_core.errors import abort_with_mapped
+from services.diary_review import run_diary_review
 from mirror_core.embedding_decision import _parse_embedding_decision
 from mirror_core.glossary_render import format_glossary
 from llm.factory import create_llm
@@ -19,6 +20,22 @@ from mirror_core.prompts_loader import loader
 from mirror_core.recent_context_render import format_recent_context
 from mirror_core.time_substitution import format_time_rule, parse_reference_date, resolve_substitutions
 from mirror_core.todo_render import format_open_todos
+
+
+def _align_diary_parts(raw: str, parts: list[str]) -> list[str]:
+    """Accept exact source slices with optional punctuation between paragraphs."""
+    remaining = raw.strip()
+    approved = []
+    for index, part in enumerate(parts):
+        if index:
+            remaining = remaining.lstrip(" \t\r\n，,。；;、")
+        if not remaining.startswith(part):
+            return []
+        approved.append(remaining[:len(part)])
+        remaining = remaining[len(part):]
+    if remaining.strip(" \t\r\n。；;"):
+        return []
+    return approved
 
 # 枚举映射表（proto 枚举名大写）
 CONTENT_TYPE_MAP = {
@@ -119,13 +136,13 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
         llm_config = request.llm_config
         single = request.single
 
-        print(f"[Classify] single={single} 内容: {content[:60]}")
+        print(f"[Classify] single={single} input_chars={len(content)}")
         print(f"[Classify] LLM: provider={llm_config.provider}, model={llm_config.model}, "
               f"api_key={'***' + llm_config.api_key[-4:] if llm_config.api_key else 'EMPTY'}, "
               f"base_url={llm_config.base_url}, protocol={llm_config.protocol}")
 
         # 非空的短日记（如“好累”）仍应分类；无意义语料交由同一次模型调用判断。
-        if not content.strip():
+        if not content.strip() and not request.review_phase:
             print("[Classify] 内容为空，跳过")
             return pb2.ClassifyResponse(skip=True, skip_reason="内容太短或无意义", items=[])
 
@@ -145,6 +162,9 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
                     "classify_timeout_seconds", CONFIG["llm"]["timeout_seconds"])),
                 max_retries=0,
             )
+
+            if request.review_phase:
+                return run_diary_review(self, llm, request, context)
 
             glossary_text = format_glossary(request.glossary)
             if request.glossary:
@@ -190,8 +210,8 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
         prompt = loader.render("classify_single", content=content, glossary=glossary_text,
                                open_todos=todos_text, recent_context=recent_text, time_rule=time_rule,
                                growth_context=growth_context_text)
-        response_text = llm.chat([{"role": "user", "content": prompt}])
-        print(f"[Classify/single] LLM 响应: {response_text[:200]}")
+        response_text = llm.json_task([{"role": "user", "content": prompt}], max_tokens=None)
+        print(f"[Classify/single] output_chars={len(response_text)}")
 
         result = parse_json(response_text, ctx="分类")
 
@@ -223,8 +243,8 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
         prompt = loader.render("classify", content=content, glossary=glossary_text,
                                open_todos=todos_text, recent_context=recent_text, time_rule=time_rule,
                                growth_context=growth_context_text)
-        response_text = llm.chat([{"role": "user", "content": prompt}])
-        print(f"[Classify] LLM 响应: {response_text[:200]}")
+        response_text = llm.json_task([{"role": "user", "content": prompt}], max_tokens=None)
+        print(f"[Classify] output_chars={len(response_text)}")
 
         result = parse_json(response_text, ctx="分类")
 
@@ -246,8 +266,9 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
 
         # 用 ||| 分割原文，对应到每条 item
         content_parts = [p.strip() for p in split_content.split("|||") if p.strip()]
-        print(f"[Classify] split_content: {repr(split_content)}")
-        print(f"[Classify] content_parts: {content_parts}")
+        content_parts = _align_diary_parts(content, content_parts)
+        if len(content_parts) != len(items_data):
+            return pb2.ClassifyResponse(skip=True, skip_reason="拆分无法与原文对齐，请保留原文", items=[])
 
         # 外层字段容忍（2026-09-22 真机实测）：模型只拆出 1 条时，常把 time_substitutions
         # 提到与 items 平级的顶层。多条时归属不明，不能猜——那种情况只认 item 内的。
@@ -257,7 +278,7 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
 
         items = []
         for i, item in enumerate(items_data):
-            original_content = content_parts[i] if i < len(content_parts) else item.get("summary", "")
+            original_content = content_parts[i]
             items.append(self._build_item(item, fallback_content=original_content, ref_date=ref_date,
                                           outer_subs=outer_subs))
         print(f"[Classify] 返回 {len(items)} 条记录")
@@ -301,7 +322,11 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
             print(f"[Classify] taskStatus 兜底: {item.get('status')!r} -> NOT_STARTED")
             status = common.TaskStatus.NOT_STARTED
 
-        item_content = item.get("content") or fallback_content
+        item_content = fallback_content
+        polished = item.get("polished_text")
+        if (not isinstance(polished, str) or len(polished) > 2000 or polished.strip() == item_content.strip()
+                or " ".join(polished.split()) != " ".join(item_content.split())):
+            polished = None
         raw_subs = item.get("time_substitutions")
         if not raw_subs:
             raw_subs = outer_subs
@@ -325,6 +350,7 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
             user_tags=user_tags,
             embedding_enabled=embedding_enabled,
             embedding_reason=embedding_reason,
+            **({"polished_text": polished.strip()} if polished else {}),
             **({"refers_to_todo": ref} if (ref := _parse_todo_ref(item)) else {}),
             time_substitutions=[pb2.TimeSubstitution(original=o, resolved=r) for o, r in subs],
         )

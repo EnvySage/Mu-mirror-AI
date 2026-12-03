@@ -1,6 +1,11 @@
 import json
+from datetime import datetime, timezone
+from uuid import UUID
+
+import pytest
 
 from agent_core.runner import canonical_tool_args, run_agent
+from agent_data.history import HistoryMessage
 from generated import common_pb2
 from tests.agent_v2.agent_fakes import (
     FakeLlm,
@@ -37,6 +42,38 @@ def _read_intent(**overrides):
     }
     value.update(overrides)
     return value
+
+
+def test_emotional_reply_receives_current_tarot_without_using_it_in_planning():
+    card = "星星（正位）"
+
+    class TarotReplyLlm(FakeLlm):
+        def json_task(self, messages, **kwargs):
+            assert all(card not in message["content"] for message in messages)
+            return super().json_task(messages, **kwargs)
+
+        def chat_stream(self, messages, **kwargs):
+            assert card in messages[0]["content"]
+            assert "先回应用户此刻的感受" in messages[0]["content"]
+            return super().chat_stream(messages, **kwargs)
+
+    question = "我今天心里挺难受的。"
+    request = make_request(question=question)
+    request.assistant_context.current_date = request.reference_date
+    draw = request.assistant_context.divination
+    draw.draw_id = "today-card"
+    draw.draw_date = request.reference_date
+    draw.entertainment_only = True
+    draw.mention_mode = "casual"
+    draw.cards.add(card_name="星星", orientation="upright", interpretation="给自己一点恢复的时间")
+    llm = TarotReplyLlm(intent=_read_intent(action_kind="conversation", standalone_question=question),
+                        answer="听起来你今天过得很不容易。")
+
+    terminal = _terminal(list(run_agent(request, make_dependencies(llm, FakeRepositories()))))
+
+    assert terminal.kind == "completed"
+    assert terminal.metadata["tool_call_count"] == 0
+    assert llm.answer_calls == 1
 
 
 def test_done_true_with_calls_executes_the_final_batch_then_completes():
@@ -203,9 +240,57 @@ def test_prepare_action_emits_java_request_without_saving_or_answering_first():
     terminal = _terminal(events)
     assert len(proposals) == 1
     assert proposals[0].metadata["tool"] == "prepare_record"
-    assert json.loads(proposals[0].metadata["args_json"])["rawContent"] == "今天改 bug 改到头晕。"
+    assert json.loads(proposals[0].metadata["args_json"])["rawContent"] == "今天改 bug 改到头晕"
     assert terminal.kind == "completed"
     assert terminal.metadata["answer_text"] == ""
     assert terminal.metadata["outcome"] == "action_prepared"
     assert repos.records.search_calls == []
+    assert not any(event.kind == "tool_finished" for event in events)
+
+
+@pytest.mark.parametrize("followup", [False, True])
+@pytest.mark.parametrize("model_prepared_card", [False, True])
+def test_explicit_diary_request_prepares_card_with_original_paragraphs(followup, model_prepared_card):
+    content = "中午逛了书店。\n\n下午终于把那本书读完了。"
+    original_request = "帮我创建日记"
+    tool = common_pb2.ToolSpec(
+        name="prepare_record", description="准备待确认记录卡",
+        args_schema="{kind:record.create,rawContent:string}", effect="PREPARE_WRITE",
+    )
+    repos = FakeRepositories()
+    llm = FakeLlm(intent=_read_intent(action_kind="conversation", standalone_question=content))
+    dependencies = make_dependencies(llm, repos)
+    question = content if followup else f"帮我记录一下--{content}"
+    request = make_request(question=question, prepare_tools=[tool])
+    if followup:
+        first_request = make_request(question=original_request, prepare_tools=[tool])
+        first = _terminal(list(run_agent(first_request, dependencies)))
+        assert first.metadata["outcome"] == "clarification"
+        repos.history.messages = [
+            HistoryMessage(
+                request.user_message_id - 2 + i, UUID(request.user_id), UUID(request.session_id),
+                role, text, False, datetime(2026, 10, 20, tzinfo=timezone.utc),
+            )
+            for i, (role, text) in enumerate((
+                ("user", original_request), ("assistant", first.metadata["answer_text"]),
+            ))
+        ]
+    if model_prepared_card:
+        llm.intent = _read_intent(
+            action_kind="prepare_action", standalone_question="创建日记", prepare_tool="prepare_record",
+            prepare_args={"kind": "record.create", "rawContent": content.replace("\n\n", ""), "mode": "ONLY_SAVE"},
+        )
+
+    events = list(run_agent(request, dependencies))
+
+    proposals = [event for event in events if event.kind == "prepare_action"]
+    assert len(proposals) == 1
+    assert proposals[0].metadata["tool"] == "prepare_record"
+    assert json.loads(proposals[0].metadata["args_json"]) == {
+        "kind": "record.create", "rawContent": content,
+        "mode": "ONLY_SAVE" if model_prepared_card else "AI_ASSISTED",
+    }
+    terminal = _terminal(events)
+    assert terminal.metadata["outcome"] == "action_prepared"
+    assert not terminal.metadata.get("created_records")
     assert not any(event.kind == "tool_finished" for event in events)

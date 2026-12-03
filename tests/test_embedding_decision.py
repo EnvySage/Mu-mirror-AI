@@ -46,7 +46,7 @@ class FakeLlm:
         self.payload = payload
         self.calls = []
 
-    def chat(self, messages):
+    def json_task(self, messages, *, max_tokens=None):
         self.calls.append(messages)
         return json.dumps(self.payload, ensure_ascii=False)
 

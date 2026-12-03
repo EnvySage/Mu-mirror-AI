@@ -23,7 +23,12 @@ def test_classification_uses_its_own_budget_without_retrying(monkeypatch, single
         ],
     }
 
+    attempts = []
+
     def provider(request):
+        attempts.append(json.loads(request.content))
+        assert attempts[-1]["thinking"] == {"type": "disabled"}
+        assert "max_tokens" not in attempts[-1]
         # Model a response that needs 45 seconds without sleeping in the test.
         # httpx receives the actual timeout selected by the production SDK path.
         if request.extensions["timeout"]["read"] < 45:
@@ -63,6 +68,7 @@ def test_classification_uses_its_own_budget_without_retrying(monkeypatch, single
                 api_key="unit-test", base_url="http://llm.test/v1", model="synthetic"),
         ), Context())
 
+    assert len(attempts) == 1
     assert not response.skip
     assert len(response.items) == (1 if single else 2)
     assert response.items[0].embedding_enabled is False
