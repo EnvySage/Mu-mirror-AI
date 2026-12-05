@@ -36,6 +36,59 @@ def test_optional_tool_error_still_analyzes_existing_authorized_evidence():
     assert "find_item:UNAVAILABLE" in terminal.metadata["metrics"]["degraded_reasons"]
 
 
+@pytest.mark.parametrize("search_failed", [False, True])
+def test_diary_overview_stream_starts_with_the_recap_instead_of_the_coverage_report(search_failed):
+    question = "我最近都做了哪些事情？"
+    previous = "月底想回头看看自己都忙了什么。"
+    reply = "你把相机拿去修好了[1]。"
+    if search_failed:
+        reply += "再早一点的记录我没翻全。"
+    reply += "最近是有什么事，让你想回头看看吗？"
+    intent = {**FakeLlm().intent, "standalone_question": question, "route": "structured",
+              "evidence_need": "overview", "time_expression": {"kind": "rolling_days", "days": 7}}
+    plans = [plan("search_records", {"days": 7}, done=not search_failed)]
+    if search_failed:
+        plans.append(plan("search_records", {"query": "更早的记录"}))
+
+    class RecapLlm(FakeLlm):
+        answer_messages = None
+
+        def chat_stream(self, messages, **kwargs):
+            if "read-only planner for Mirror" not in messages[0]["content"]:
+                self.answer_messages = messages
+            return super().chat_stream(messages, **kwargs)
+
+    repos = FakeRepositories([make_chunk(text="今天把相机拿去修好了。")])
+    repos.history.messages = [
+        HistoryMessage(902, USER_ID, SESSION_ID, "user", previous, False,
+                       datetime(2026, 10, 20, tzinfo=timezone.utc)),
+    ]
+    search = repos.records.search
+
+    def search_records(scope, filters=None, **kwargs):
+        if getattr(filters, "keyword", None) == "更早的记录":
+            raise RuntimeError("synthetic lookup failure")
+        return search(scope, filters, **kwargs)
+
+    repos.records.search = search_records
+    llm = RecapLlm(intent=intent, plans=plans, answer=reply)
+    terminal, events = run(llm, repos, question=question)
+
+    assert terminal.kind == "completed"
+    assert terminal.metadata["answer_text"] == reply
+    assert "".join(event.content for event in events if event.kind == "delta") == reply
+    assert terminal.metadata["outcome"] == "partial_answer"
+    assert [source.record_id for source in terminal.metadata["sources"]] == [10]
+    assert llm.answer_messages[-2:] == [
+        {"role": "user", "content": previous},
+        {"role": "user", "content": question},
+    ]
+    assert "近况回顾" in llm.answer_messages[0]["content"]
+    assert "材料限制（必须在分析中保留）" not in llm.answer_messages[0]["content"]
+    if search_failed:
+        assert "search_records:UNAVAILABLE" in terminal.metadata["metrics"]["degraded_reasons"]
+
+
 def test_conversation_reaction_keeps_recent_dialogue_without_diary_lookup(monkeypatch):
     monkeypatch.setenv("MIRROR_DIARY_RECALL_POLICY", "evidence")
     question = "原来我是在路上买的牛奶啊，我以为是在摄影店买的"

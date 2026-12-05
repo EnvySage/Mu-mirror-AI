@@ -4,6 +4,8 @@ The Java chat endpoint sends new runs to `graph_v2/live`. Port 10004 serves Grap
 
 A reaction or restatement of the last message is routed as conversation when it contains no new lookup or action request. Its reply uses the scoped recent conversation to understand what the user is reacting to. A follow-up asking for a new diary detail still reads authorized diary text and attaches a verified quote. One opened diary supports claims about the visit or event it describes.
 
+Diary recaps use recent dialogue to connect a few relevant events from the authorized records, with more detail when requested. When lookup coverage affects the recap, the answer can say so once in plain language and continue the conversation. The graph keeps coverage and citation metadata and leaves tool diagnostics out of the injected reply text.
+
 For emotional conversations, Java can attach a card the account drew on the current Shanghai day. The answer can briefly refer to it after responding to the user's feelings. Card context is used only for the reply. When the server supplies no card context, the answer continues the conversation without drawing conclusions about the user's history.
 
 The discipline checklist uses `get_discipline_day` for a single Shanghai business date. Python forwards the signed run credential to the named Java command using `MIRROR_AGENT_COMMAND_BASE_URL`. Java issues the credential when its `MIRROR_AGENT_COMMAND_HMAC_KEY` has at least 32 bytes. Checklist queries use Java's returned counts and statuses. Checklist tables stay outside the Agent reader role. Explicit same-day completion requests can prepare one `discipline.set_completion` card, which requires user confirmation in Java.

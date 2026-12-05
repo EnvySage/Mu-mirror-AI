@@ -562,6 +562,11 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
     partial = bool(clipped or state.material_status == "partial" or (not diary_detail and any(
         item.code in {"UNAVAILABLE", "TIMEOUT"} for item in state.observations
     )))
+    diary_recap = (
+        state.action_kind == "read" and state.intent is not None
+        and state.intent.evidence_need == "overview" and state.intent.file_query_mode == "none"
+        and any(item.kind == "diary" for item in evidence)
+    )
     messages = answer_service.build_agent_answer_messages(
         state.question,
         () if diary_detail else state.history_answer,
@@ -577,7 +582,24 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
             "回应用户已经说出的信息，可以用上一轮理解指代；不要从旧回复带入用户这句没提到的新日记事实。"
             "没有查询请求时，不汇报检索、不贴旧引用，也不强行追问。"
         )
-    if material_note or partial:
+    if diary_recap:
+        messages[0]["content"] += (
+            "\n这是日记近况回顾。接住上一轮与问题有关的话，开头直接讲发生了什么。"
+            "默认挑两三件最值得说的事，在一小段里自然串起来，保留日记里的具体细节和对应引用。"
+            "用户明确想听更多时再展开。平常不按日期或类别逐项列清单，不先预告怎么回答，不另写一段总结或解读。"
+            "有自然的接话点时，可以在最后关心一句，例如“最近有什么事，让你想回头看看吗？”"
+            "也可以顺着某件具体的事问一句近况，不预设对方一定遇到了麻烦。"
+        )
+        if material_note or partial:
+            messages[0]["content"] += (
+                "\n只有查询失败、分页中断等实际缺口影响用户问的范围时，才在回顾里用一句口语交代。"
+                "正常返回日记摘录时，按读到的事回答，不额外汇报覆盖情况。"
+                "不要另起覆盖说明标题，不复述工具状态。"
+                "用户没有问统计或查询范围时，不念记录条数或查询窗口，也不要把没查到说成没发生。"
+                "\n内部覆盖信息（只用于判断能说哪些事实）："
+                + (material_note or "有补充资料未能核对。")
+            )
+    elif material_note or partial:
         messages[0]["content"] += "\n材料限制（必须在分析中保留）：" + (material_note or "部分补充工具失败，仅根据已有证据分析。")
     if diary_detail:
         messages[0]["content"] += (
@@ -599,7 +621,7 @@ def synthesize(state: AgentState, runtime: Runtime[RuntimeContext]) -> dict[str,
     failure_code = ""
     failure_message = ""
     output_metadata = {}
-    prefix = (material_note or "部分补充资料暂时无法读取，以下依据已取得的资料分析。") + "\n\n" if partial else ""
+    prefix = (material_note or "部分补充资料暂时无法读取，以下依据已取得的资料分析。") + "\n\n" if partial and not diary_recap else ""
     if prefix and not diary_detail:
         answer.append(prefix)
         emit(runtime, "delta", prefix)
