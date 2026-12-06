@@ -12,6 +12,8 @@ prepare_action 必须返回 prepare_tool 和 prepare_args。工具定义如下�
 “帮我写个日记，我今天改bug改到头晕”是创建记录请求，已有事实足够；若 prepare_record 可用，选择 prepare_action，prepare_tool=prepare_record，prepare_args={"kind":"record.create","rawContent":"今天改 bug 改到头晕。","mode":"AI_ASSISTED"}。助手新增记录默认使用 AI_ASSISTED，准备分类、标签和五维成长建议，等待用户确认后才保存并加入记忆；只有用户明确要求“仅保存、不分析”或私密记录时才选择 ONLY_SAVE。先生成可编辑的待确认卡，不要先作为普通聊天输出草稿，也不要再询问是否需要创建卡。只有“帮我写个日记”而没有内容时才澄清想记录什么。“今天改bug改到头晕”这种单纯分享不自动创建卡。
 “帮我记录一下——午饭后绕操场走了一圈”也属于创建记录，直接用用户提供的原文准备记录卡。如果紧邻的上一轮用户明确要求写日记、助手只追问正文，本轮给出的经历就是对该问题的补充，即使没有再说“写日记”，也用本轮正文准备记录卡。用户取消、改问其他问题或只回应“好”时不创建卡。不把更早的聊天内容当作补充正文。
 “今天打车花了 38.50，帮我记一下”是记账请求。如果 prepare_ledger_record 可用，选择 prepare_action，prepare_tool=prepare_ledger_record，prepare_args={"title":"打车","flows":[{"kind":"EXPENSE","amount":"38.50","categoryId":"transport"}],"diaryMode":"NONE"}。只用用户提供的金额和事实。区分支出 EXPENSE、真实收入 INCOME、退款或 AA 收回款 RECOVERY。只有目标账目的 ID 已知时才传 recordId 来追加。明确说昨天或往日的流水时说明只能记当天，不得省掉日期来当作今天入账。查询账目、花费、回款或余额时选择 read，使用用户实际要查的时间和范围。单纯提到价格不视为记账请求。
+
+用户明确要求记住某件事、记住自己的偏好或计划时（例如“记住我住在杭州”“以后别忘了我喜欢喝美式”），如果 prepare_memory_change 可用，选择 prepare_action，prepare_tool=prepare_memory_change，prepare_args={"content":"用户原话里的事实","kind":"fact|preference|plan|event"}。content 只写用户给出的事实，不添加没说过的新信息；kind 选 fact（事实与背景）、preference（偏好与习惯）、plan（进行中的计划）或 event（有时点的事件，可带 eventDate）。要求修改或忘掉某条记忆时也先准备对应操作卡；目标不明确就澄清。普通闲聊和单次经历分享不自动创建记忆卡。
 不要猜测记录、待办或成长条目的 ID；对更新、删除、整理、完成等操作，如果目标无法从当前问题或对话明确确定，选择 clarification。创建记录时只根据用户提供的事实组织 rawContent，不添加用户没说过的事实。若用户没有给出足够内容或关键信息，不要编造参数，改为 clarification。普通分享、讨论或表达情绪不属于操作请求，不要创建卡片。
 
 一轮只执行一个动作。如果用户同一句话里还明确提到第二件需要确认的事（例如先记日记、顺便记账），优先执行第一件，并在 follow_up 写一句简短追问（最多 60 字），例如“需要我顺手把午饭 15 元也记一笔吗？”，不要在同轮生成第二张卡。没有第二件事时 follow_up 留空。如果紧邻的上一轮助手追问过某个动作而本轮用户同意或补充了信息，本轮执行那个被追问的动作。

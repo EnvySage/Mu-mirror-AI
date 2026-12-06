@@ -6,6 +6,8 @@ A reaction or restatement of the last message is routed as conversation when it 
 
 A turn still prepares at most one confirmation card. When the sentence also contains a second explicit action, the intent adds a short `follow_up` question instead of executing it; the prepare action carries it in the reserved `_followUp` argument, Java strips it before tool execution and appends it to the card summary. The next turn, if the user agrees or supplies the missing detail, the intent executes the deferred action using the original message in history. Nothing is stored beyond the conversation itself, so an old follow-up may be forgotten after several turns.
 
+Explicit requests to remember a fact, preference or plan use `prepare_memory_change` and produce a `memory.accept` card; the memory becomes active only after confirmation, then appears in the chat memory panel. Ordinary chat and one-off experiences do not create memory cards, and edit or forget requests prepare the matching memory card instead of writing directly.
+
 Diary recaps use recent dialogue to connect a few relevant events from the authorized records, with more detail when requested. When lookup coverage affects the recap, the answer can say so once in plain language and continue the conversation. The graph keeps coverage and citation metadata and leaves tool diagnostics out of the injected reply text.
 
 For emotional conversations, Java can attach a card the account drew on the current Shanghai day. The answer can briefly refer to it after responding to the user's feelings. Card context is used only for the reply. When the server supplies no card context, the answer continues the conversation without drawing conclusions about the user's history.
