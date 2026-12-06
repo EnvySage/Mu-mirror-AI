@@ -67,9 +67,19 @@ def test_review_prompts_require_uppercase_mood_enum_or_empty_array():
     model = Model({"items": [{"text": "试相机。"}]})
     review(model, content="试相机。", review_phase="core")
     assert "HAPPY" in model.prompt and "空数组" in model.prompt
+    assert "修了一个bug" in model.prompt
     locked = Model({"items": [{"segment_id": 1}]})
     review(locked, review_phase="locked_core", prepared_segments=["试相机。"])
     assert "HAPPY" in locked.prompt and "空数组" in locked.prompt
+    assert "修了一个bug" in locked.prompt and "embedding_enabled" in locked.prompt
+
+
+def test_locked_core_keeps_the_model_indexing_decision():
+    model = Model({"items": [{"segment_id": 1, "title": "修登录空指针",
+                              "embedding_enabled": False, "embedding_reason": "只有笼统 bug 描述"}]})
+    result = review(model, review_phase="locked_core", prepared_segments=["修了一个bug，登录接口空指针，已修复。"])
+    assert result.items[0].embedding_enabled is False
+    assert result.items[0].embedding_reason == "只有笼统 bug 描述"
 
 
 def test_core_keeps_known_moods_and_drops_values_outside_the_enum():

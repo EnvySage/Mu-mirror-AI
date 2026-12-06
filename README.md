@@ -71,6 +71,8 @@ upload/                  部署镜像副本（与根目录逐字节同步，见�
 
 `core` 和 `locked_core` 的情绪字段只接受大写英文枚举（`HAPPY`/`EXCITED`/`SATISFIED`/`GRATEFUL`/`EXPECTING`/`CALM`/`BORED`/`CONFUSED`/`ANXIOUS`/`SAD`/`ANGRY`/`EXHAUSTED`/`STRESSED`），有明确依据时返回 1–2 个，纯事实或不确定时返回空数组。解析器不认识的值会被丢弃，不会映射成情绪。
 
+索引建议也使用同一套具体性标准：写清项目、问题、做法和结果的记录建议索引；只有情绪或笼统概括（如“修了一个bug没修好”）不索引，只有技术名词但没有具体经过也不索引。字段缺失或类型不对时仍按索引处理。
+
 ### AI 用量回执（v1）
 
 10003/10004 两个服务均接受 Java 传入的 ASCII metadata：
