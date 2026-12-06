@@ -63,6 +63,24 @@ def test_core_refuses_missing_punctuation_or_facts():
         review(Model({"items": [{"text": "试过相机"}]}), content="试过相机，没买。", review_phase="core")
 
 
+def test_locked_core_reanalyzes_two_user_segments_without_rewriting_them():
+    parts = ["今天试了相机。", "午饭吃晚了。\n因此多练了一会琴。"]
+    model = Model({"items": [{"segment_id": 1, "title": "试相机"},
+                             {"segment_id": 2, "title": "饭前多练了琴", "text": "擅自改写"}]})
+    result = review(model, review_phase="locked_core", prepared_segments=parts)
+    assert result.review_phase == "locked_core"
+    assert [item.content for item in result.items] == parts
+    assert [item.title for item in result.items] == ["试相机", "饭前多练了琴"]
+    assert "用户已确认片段边界" in model.prompt
+
+
+@pytest.mark.parametrize("ids", [[1], [1, 2, 3], [1, 1], [2, 1], [True, 2]])
+def test_locked_core_rejects_missing_extra_duplicate_or_reordered_analysis(ids):
+    model = Model({"items": [{"segment_id": segment_id} for segment_id in ids]})
+    with pytest.raises(ContentInvalidError, match="片段编号"):
+        review(model, review_phase="locked_core", prepared_segments=["试相机。", "练琴。\n弹完了。"])
+
+
 def test_suggestions_only_returns_known_links_and_exact_axes():
     model = Model({"items": [{"refers_to_todo": {"todo_id": 999, "suggested_status": "COMPLETED"}},
                              {"refers_to_todo": {"todo_id": 9, "suggested_status": "COMPLETED"}}],

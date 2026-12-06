@@ -67,6 +67,8 @@ upload/                  部署镜像副本（与根目录逐字节同步，见�
 
 日记审核的 `Classify` 分为 `core` 正文整理和 `suggestions` 可选建议。建议阶段使用 Java 传入的已整理片段，正文可在建议生成期间审核和保存。旧调用省略 `review_phase` 时沿用原流程。Java 负责草稿版本、成长五维启用状态和确认写入。
 
+重新分析用 `review_phase=locked_core`，读取 `prepared_segments` 中用户确认的有序片段。模型逐段返回标题、摘要和分类等字段。服务校验片段编号并使用请求正文构建响应，再由 Java 发起建议阶段。发布时先更新 Python 服务，再启用对应的 Java 和前端入口。
+
 ### AI 用量回执（v1）
 
 10003/10004 两个服务均接受 Java 传入的 ASCII metadata：
