@@ -382,3 +382,40 @@ def test_model_create_suggestion_without_java_grant_is_downgraded(monkeypatch):
     assert result.file_query_mode == "none"
     assert "unauthorized_create_record" in result.validation_issues
     assert len(llm.calls) == 1
+
+
+def test_understand_keeps_conversation_when_only_auxiliary_fields_are_dirty(monkeypatch):
+    llm = FakeLlm({
+        "action_kind": "conversation",
+        "route": "hybrid",
+        "standalone_question": "",
+        "content_type": "life",
+        "moods": "happy",
+        "time_expression": {"kind": "none", "offset": 0},
+        "file_query_mode": "upload",
+    })
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+
+    result = intent_service.understand("今天中午吃了个猪扒包好撑", _prepared(), _runtime(llm))
+
+    assert result.action_kind == "conversation"
+    assert result.standalone_question == "今天中午吃了个猪扒包好撑"
+    assert result.time_expression == TimeExpression(kind="none")
+
+
+def test_understand_does_not_clarify_a_share_for_an_ambiguous_time_field(monkeypatch):
+    llm = FakeLlm({
+        "action_kind": "conversation",
+        "route": "hybrid",
+        "standalone_question": "今天中午吃了个猪扒包好撑",
+        "content_type": None,
+        "moods": [],
+        "time_expression": {"kind": "month", "month": "08"},
+        "file_query_mode": "none",
+    })
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+
+    result = intent_service.understand("今天中午吃了个猪扒包好撑", _prepared(), _runtime(llm))
+
+    assert result.action_kind == "conversation"
+    assert result.time_window.start is None and result.time_window.end is None

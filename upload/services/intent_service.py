@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 import time
 
-from agent_core.time_ranges import normalize_time
+from agent_core.time_ranges import TimeWindow, normalize_time
 from agent_core.types import Clarification
 from agent_core.types import IntentResult as AgentIntentResult
 from agent_core.types import PreparedContext, RuntimeContext, TimeExpression
@@ -114,7 +114,10 @@ def understand(
     )
     if resolved_question != result.standalone_question:
         result = replace(result, standalone_question=resolved_question)
-    normalized = normalize_time(result.time_expression, runtime.reference_date, runtime.timezone)
+    # Only reads consume the resolved window. Normalizing it for a share or a
+    # card request would turn an auxiliary dirty field into a clarification.
+    normalized = (normalize_time(result.time_expression, runtime.reference_date, runtime.timezone)
+                  if result.action_kind == "read" else TimeWindow(None, None))
     if isinstance(normalized, Clarification):
         return AgentIntentResult(
             action_kind="clarification", route=result.route,
@@ -343,7 +346,11 @@ def _validate_agent_intent(
         action_kind = "clarification"
         issues.append("unauthorized_create_record")
 
-    if issues and action_kind not in {"clarification", "create_record"}:
+    if issues and action_kind == "conversation":
+        # A share or reaction is answered from the question itself. Dirty auxiliary
+        # routing fields must not downgrade it to a contentless clarification.
+        pass
+    elif issues and action_kind not in {"clarification", "create_record"}:
         action_kind = "clarification"
 
     evidence_need = result.get("evidence_need")

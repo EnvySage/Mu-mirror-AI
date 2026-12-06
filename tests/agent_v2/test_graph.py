@@ -294,3 +294,36 @@ def test_explicit_diary_request_prepares_card_with_original_paragraphs(followup,
     assert terminal.metadata["outcome"] == "action_prepared"
     assert not terminal.metadata.get("created_records")
     assert not any(event.kind == "tool_finished" for event in events)
+
+
+def test_clarification_without_a_question_answers_from_the_current_context():
+    question = "今天中午吃了个猪扒包好撑"
+    answer = "猪扒包听着挺管饱的。要我帮你记成今天的记录，还是记一笔午饭？"
+    llm = FakeLlm(intent=_read_intent(action_kind="clarification", standalone_question=question),
+                  answer=answer)
+
+    terminal = _terminal(list(run_agent(make_request(question=question), make_dependencies(llm, FakeRepositories()))))
+
+    assert terminal.metadata["outcome"] == "clarification"
+    assert terminal.metadata["answer_text"] == answer
+    assert llm.answer_calls == 1
+
+
+def test_clarification_without_a_question_falls_back_when_the_model_returns_nothing():
+    class EmptyClarifyLlm(FakeLlm):
+        def chat_stream(self, messages, **kwargs):
+            def generate():
+                try:
+                    yield "finish", "stop"
+                finally:
+                    self.closed_streams += 1
+            return generate()
+
+    question = "今天中午吃了个猪扒包好撑"
+    llm = EmptyClarifyLlm(intent=_read_intent(action_kind="clarification", standalone_question=question))
+
+    terminal = _terminal(list(run_agent(make_request(question=question), make_dependencies(llm, FakeRepositories()))))
+
+    assert terminal.metadata["outcome"] == "clarification"
+    assert terminal.metadata["answer_text"]
+    assert "我还差一点信息" not in terminal.metadata["answer_text"]
