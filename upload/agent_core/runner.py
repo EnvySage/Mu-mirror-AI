@@ -111,7 +111,8 @@ def make_runtime(request: Any, dependencies: AgentDependencies, cancellation: An
         description = getattr(spec, "description", "")
         args_schema = getattr(spec, "args_schema", "")
         effect = getattr(spec, "effect", "")
-        if (not isinstance(name, str) or not name.startswith("prepare_")
+        if (not isinstance(name, str)
+                or not (name.startswith("prepare_") or name == "apply_discipline_completion")
                 or name in seen_prepare_tools or effect != "PREPARE_WRITE"
                 or not isinstance(description, str) or len(description) > 1000
                 or not isinstance(args_schema, str) or len(args_schema) > 4000):
@@ -188,6 +189,7 @@ def make_runtime(request: Any, dependencies: AgentDependencies, cancellation: An
         planning_protocol=dependencies.planning_protocol,
         diary_recall_policy=os.environ.get("MIRROR_DIARY_RECALL_POLICY", "baseline"),
         recall_diagnostics={} if os.environ.get("MIRROR_DIARY_RECALL_DIAGNOSTICS", "").lower() == "true" else None,
+        quick_action=(getattr(request, "quick_action", "") or ""),
         read_scope=read_scope,
         llm=llm,
         llm_config=llm_config,

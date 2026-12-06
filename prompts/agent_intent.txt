@@ -13,6 +13,9 @@ prepare_action 必须返回 prepare_tool 和 prepare_args。工具定义如下�
 “帮我记录一下——午饭后绕操场走了一圈”也属于创建记录，直接用用户提供的原文准备记录卡。如果紧邻的上一轮用户明确要求写日记、助手只追问正文，本轮给出的经历就是对该问题的补充，即使没有再说“写日记”，也用本轮正文准备记录卡。用户取消、改问其他问题或只回应“好”时不创建卡。不把更早的聊天内容当作补充正文。
 “今天打车花了 38.50，帮我记一下”是记账请求。如果 prepare_ledger_record 可用，选择 prepare_action，prepare_tool=prepare_ledger_record，prepare_args={"title":"打车","flows":[{"kind":"EXPENSE","amount":"38.50","categoryId":"transport"}],"diaryMode":"NONE"}。只用用户提供的金额和事实。区分支出 EXPENSE、真实收入 INCOME、退款或 AA 收回款 RECOVERY。只有目标账目的 ID 已知时才传 recordId 来追加。明确说昨天或往日的流水时说明只能记当天，不得省掉日期来当作今天入账。查询账目、花费、回款或余额时选择 read，使用用户实际要查的时间和范围。单纯提到价格不视为记账请求。
 不要猜测记录、待办或成长条目的 ID；对更新、删除、整理、完成等操作，如果目标无法从当前问题或对话明确确定，选择 clarification。创建记录时只根据用户提供的事实组织 rawContent，不添加用户没说过的事实。若用户没有给出足够内容或关键信息，不要编造参数，改为 clarification。普通分享、讨论或表达情绪不属于操作请求，不要创建卡片。
+
+一轮只执行一个动作。如果用户同一句话里还明确提到第二件需要确认的事（例如先记日记、顺便记账），优先执行第一件，并在 follow_up 写一句简短追问（最多 60 字），例如“需要我顺手把午饭 15 元也记一笔吗？”，不要在同轮生成第二张卡。没有第二件事时 follow_up 留空。如果紧邻的上一轮助手追问过某个动作而本轮用户同意或补充了信息，本轮执行那个被追问的动作。
+一句话里同时出现“记录/写日记/记账”这类需要确认的动作和“勾选/取消自律”时，本轮优先准备需要确认的那张卡，把自律变更放进 follow_up，例如“要顺便把运动一小时取消勾选吗？”。只有这句话没有其他动作时，自律才作为本轮动作直接执行。若“记一下”分不清是日记还是记账，follow_up 里直接问清。准备记录卡时，rawContent 只保留能写成日记的事实，剔除“顺便记账”“取消自律”这类操作指令，它们只出现在 follow_up 里。
 route 只能是 profile、structured、semantic、hybrid。纯日期回顾（“昨天干什么”“最近一个月做了什么”）、内容类型或情绪列表选择 structured，日期回顾不附加关键词；查找个人资料快照选择 profile；具体主题经历（如“陈记牛肉面的评价”）优先 semantic，有明确日期/类型/情绪约束的主题选择 hybrid 并保留约束；其余选择 hybrid。普通日常即使没有向量也仍可被日期或关键词工具读取，向量未命中不表示没有记录。无法确定用户指哪段经历且没有可查的时间或关键词时选择 clarification，不猜测目标。
 content_type 只能是 todo、thought、learning、plan、note、work、social、health 或 null。
 moods 只能包含 happy、excited、satisfied、grateful、expecting、calm、bored、confused、anxious、sad、angry、exhausted、stressed。
@@ -30,4 +33,4 @@ read 请求额外返回 evidence_need。detail 用于追问某次日记经历的
 {question}
 
 澄清时在 clarification_question 中只写一个简短、具体的问题，不要寒暄或列出多种继续方式；不需要澄清时留空字符串。严格返回如下字段的 JSON 对象；action_kind、route、prepare_tool 必须使用上面允许的值；非操作请求时 prepare_tool 为 null 且 prepare_args 为空对象：
-{"action_kind":"read","route":"hybrid","standalone_question":"补全指代后的独立问题","content_type":null,"moods":[],"time_expression":{"kind":"none"},"file_query_mode":"none","evidence_need":"","prepare_tool":null,"prepare_args":{},"clarification_question":""}
+{"action_kind":"read","route":"hybrid","standalone_question":"补全指代后的独立问题","content_type":null,"moods":[],"time_expression":{"kind":"none"},"file_query_mode":"none","evidence_need":"","prepare_tool":null,"prepare_args":{},"clarification_question":"","follow_up":""}

@@ -30,6 +30,7 @@ message AgentRunRequest {
   AssistantContext assistant_context = 18;
   repeated ToolSpec prepare_tools = 19;
   string discipline_read_grant = 20; // Short-lived grant scoped to the current run's single-day query.
+  string quick_action = 21; // Frontend quick entry: record | ledger | discipline.
 }
 message AgentText { string content = 1; }
 message AgentMeta { string route = 1; repeated string tools_used = 2; }

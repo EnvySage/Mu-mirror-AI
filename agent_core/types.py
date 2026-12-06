@@ -103,6 +103,7 @@ class IntentResult:
     prepare_args: dict[str, Any] | None = None
     clarification_question: str = ""
     evidence_need: str = ""
+    follow_up: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,4 +194,5 @@ class RuntimeContext:
     planning_protocol: str = "auto"
     diary_recall_policy: str = "baseline"
     recall_diagnostics: dict[str, Any] | None = None
+    quick_action: str = ""
     usage_collector: Any = field(default=None, repr=False, compare=False)

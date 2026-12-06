@@ -419,3 +419,178 @@ def test_understand_does_not_clarify_a_share_for_an_ambiguous_time_field(monkeyp
 
     assert result.action_kind == "conversation"
     assert result.time_window.start is None and result.time_window.end is None
+
+
+def test_quick_record_prepares_the_typed_text_without_calling_the_model(monkeypatch):
+    llm = FakeLlm({"action_kind": "conversation", "route": "hybrid", "standalone_question": "x",
+                   "content_type": None, "moods": [], "time_expression": {"kind": "none"},
+                   "file_query_mode": "none"})
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    runtime = _runtime(llm, quick_action="record", prepare_tools=({
+        "name": "prepare_record", "description": "记录卡", "args_schema": "{}",
+    },))
+
+    result = intent_service.understand("今天中午吃了个猪扒包好撑", _prepared(), runtime)
+
+    assert result.action_kind == "prepare_action"
+    assert result.prepare_tool == "prepare_record"
+    assert result.prepare_args == {"kind": "record.create", "rawContent": "今天中午吃了个猪扒包好撑",
+                                   "mode": "AI_ASSISTED"}
+    assert llm.calls == []
+
+
+def _discipline_day():
+    return 200, {
+        "date": "2026-10-20", "today": "2026-10-20", "editable": True, "completed": 1, "total": 3,
+        "items": [
+            {"title": "跑步", "repeat": "DAILY", "completed": False},
+            {"title": "背单词", "repeat": "DAILY", "completed": True},
+            {"title": "早睡", "repeat": "ONCE", "completed": False},
+        ],
+    }
+
+
+class FakeCommandClient:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def get_discipline_day(self, runtime, day):
+        self.calls.append(day)
+        return self.result
+
+
+def test_quick_discipline_uses_today_list_to_select_items(monkeypatch):
+    llm = FakeLlm({"items": [{"title": "跑步", "repeat": "DAILY", "completed": True},
+                             {"title": "早睡", "completed": True}], "clarify": ""})
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    commands = FakeCommandClient(_discipline_day())
+    runtime = _runtime(llm, quick_action="discipline", discipline_read_grant="grant",
+                       command_client=commands, prepare_tools=({
+                           "name": "apply_discipline_completion", "description": "勾选", "args_schema": "{}",
+                       },))
+
+    result = intent_service.understand("今天跑完步了，晚上也要早睡", _prepared(), runtime)
+
+    assert commands.calls == ["today"]
+    assert result.action_kind == "prepare_action"
+    assert result.prepare_tool == "apply_discipline_completion"
+    assert result.prepare_args == {"items": [
+        {"title": "跑步", "completed": True, "repeat": "DAILY"},
+        {"title": "早睡", "completed": True},
+    ]}
+
+
+def test_quick_discipline_asks_with_the_list_when_nothing_matches(monkeypatch):
+    llm = FakeLlm({"items": [], "clarify": ""})
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    runtime = _runtime(llm, quick_action="discipline", discipline_read_grant="grant",
+                       command_client=FakeCommandClient(_discipline_day()), prepare_tools=({
+                           "name": "apply_discipline_completion", "description": "勾选", "args_schema": "{}",
+                       },))
+
+    result = intent_service.understand("随便说点什么", _prepared(), runtime)
+
+    assert result.action_kind == "clarification"
+    assert "跑步" in result.clarification_question
+    assert "早睡" in result.clarification_question
+
+
+def test_explicit_discipline_request_without_the_hint_uses_the_list_aware_path(monkeypatch):
+    llm = FakeLlm({
+        "action_kind": "prepare_action", "route": "structured", "standalone_question": "勾选跑步",
+        "content_type": None, "moods": [], "time_expression": {"kind": "none"},
+        "file_query_mode": "none", "prepare_tool": "prepare_discipline_completion", "prepare_args": {},
+    })
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+
+    class PickLlm(FakeLlm):
+        def json_task(self, messages, **kwargs):
+            # The first call is intent; the list-aware picker uses the same client.
+            if "今天清单（标题、重复、是否已完成）" in messages[0]["content"]:
+                return json.dumps({"items": [{"title": "跑步", "completed": True}], "clarify": ""})
+            return super().json_task(messages, **kwargs)
+
+    picker = PickLlm(llm.response)
+    runtime = _runtime(picker, discipline_read_grant="grant",
+                       command_client=FakeCommandClient(_discipline_day()), prepare_tools=(
+                           {"name": "apply_discipline_completion", "description": "勾选", "args_schema": "{}"},
+                           {"name": "prepare_discipline_completion", "description": "旧卡", "args_schema": "{}"},
+                       ))
+
+    result = intent_service.understand("帮我勾选今天的跑步", _prepared(), runtime)
+
+    assert result.action_kind == "prepare_action"
+    assert result.prepare_tool == "apply_discipline_completion"
+    assert result.prepare_args == {"items": [{"title": "跑步", "completed": True}]}
+
+
+def test_follow_up_is_carried_into_the_prepare_args(monkeypatch):
+    llm = FakeLlm({
+        "action_kind": "prepare_action", "route": "structured", "standalone_question": "记日记并记账",
+        "content_type": "work", "moods": [], "time_expression": {"kind": "none"},
+        "file_query_mode": "none", "prepare_tool": "prepare_record",
+        "prepare_args": {"kind": "record.create", "rawContent": "今天面试", "mode": "AI_ASSISTED"},
+        "follow_up": "需要我顺手把午饭 15 元也记一笔吗？",
+    })
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    runtime = _runtime(llm, prepare_tools=({"name": "prepare_record", "description": "记录卡", "args_schema": "{}"},))
+
+    result = intent_service.understand("记一条日记：今天面试；顺便记午饭 15 块", _prepared(), runtime)
+
+    assert result.action_kind == "prepare_action"
+    assert result.prepare_args["_followUp"] == "需要我顺手把午饭 15 元也记一笔吗？"
+
+
+def test_accepting_a_record_follow_up_prepares_from_the_original_message(monkeypatch):
+    llm = FakeLlm({"action_kind": "clarification", "route": "structured", "standalone_question": "要",
+                   "content_type": None, "moods": [], "time_expression": {"kind": "none"},
+                   "file_query_mode": "none", "clarification_question": "要记成哪种？"})
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    history = (
+        SimpleNamespace(role="user", content="今天中午吃的非常饱，所以下午不打算跑步了，自律任务也帮我取消一下"),
+        SimpleNamespace(role="assistant", content="取消：运动一小时\n要把“中午吃得很饱”也记成今天的记录吗？"),
+    )
+    runtime = _runtime(llm, prepare_tools=({"name": "prepare_record", "description": "记录卡", "args_schema": "{}"},))
+
+    result = intent_service.understand("要，帮我记成日记", _prepared(history), runtime)
+
+    assert result.action_kind == "prepare_action"
+    assert result.prepare_tool == "prepare_record"
+    assert result.prepare_args["rawContent"].startswith("今天中午吃的非常饱")
+    assert llm.calls == []
+
+
+def test_accepting_a_discipline_follow_up_applies_the_named_task(monkeypatch):
+    llm = FakeLlm({"action_kind": "clarification", "route": "structured", "standalone_question": "要",
+                   "content_type": None, "moods": [], "time_expression": {"kind": "none"},
+                   "file_query_mode": "none", "clarification_question": "要取消哪一项？"})
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    history = (
+        SimpleNamespace(role="user", content="今天中午吃的非常饱，下午不打算跑步了，自律任务也帮我取消一下"),
+        SimpleNamespace(role="assistant", content="要顺便把“运动一小时”取消勾选吗？"),
+    )
+    runtime = _runtime(llm, prepare_tools=({"name": "apply_discipline_completion", "description": "", "args_schema": "{}"},))
+
+    result = intent_service.understand("要", _prepared(history), runtime)
+
+    assert result.prepare_tool == "apply_discipline_completion"
+    assert result.prepare_args == {"items": [{"title": "运动一小时", "completed": False}]}
+
+
+def test_follow_up_strips_the_discipline_instruction_from_the_diary_body(monkeypatch):
+    text = "今天中午吃的非常饱，所以我下午不打算跑步了，自律任务也帮我取消一下"
+    llm = FakeLlm({
+        "action_kind": "prepare_action", "route": "structured", "standalone_question": text,
+        "content_type": "note", "moods": [], "time_expression": {"kind": "none"},
+        "file_query_mode": "none", "prepare_tool": "prepare_record",
+        "prepare_args": {"kind": "record.create", "rawContent": text, "mode": "AI_ASSISTED"},
+        "follow_up": "要顺便把“运动一小时”取消勾选吗？",
+    })
+    monkeypatch.setattr(intent_service.loader, "render", lambda name, **kwargs: "prompt")
+    runtime = _runtime(llm, prepare_tools=({"name": "prepare_record", "description": "", "args_schema": "{}"},))
+
+    result = intent_service.understand(text, _prepared(), runtime)
+
+    assert result.prepare_args["rawContent"] == "今天中午吃的非常饱，所以我下午不打算跑步了"
+    assert result.prepare_args["_followUp"] == "要顺便把“运动一小时”取消勾选吗？"
