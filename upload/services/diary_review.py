@@ -5,6 +5,7 @@ from time import monotonic
 import httpx
 
 from generated import record_processor_pb2 as pb
+from mirror_core.diary_text import strip_diary_images
 from mirror_core.errors import ContentInvalidError, LlmTimeoutError
 from mirror_core.llm_json import parse_json
 from mirror_core.time_substitution import parse_reference_date
@@ -54,7 +55,7 @@ def _stream_json(llm, prompt, context):
 
 
 def _core(processor, llm, request, context):
-    raw = request.content
+    raw = strip_diary_images(request.content)
     if not raw.strip():
         return pb.ClassifyResponse(review_phase="core", skip=True, skip_reason="内容为空")
     boundary = ("原文是一段，items 只能有一项。" if request.single else
@@ -91,7 +92,7 @@ def _core(processor, llm, request, context):
 
 
 def _locked_core(processor, llm, request, context):
-    parts = list(request.prepared_segments)
+    parts = [strip_diary_images(part) for part in request.prepared_segments]
     if not 1 <= len(parts) <= 20 or any(not part.strip() for part in parts):
         raise ContentInvalidError("缺少用户确认的有效片段")
     segments = [{"segment_id": number, "text": part} for number, part in enumerate(parts, 1)]
@@ -114,7 +115,7 @@ def _locked_core(processor, llm, request, context):
 def _suggestions(processor, llm, request, context):
     from services.record_processor import _parse_growth_suggestions, _parse_todo_ref
 
-    parts = list(request.prepared_segments)
+    parts = [strip_diary_images(part) for part in request.prepared_segments]
     if not parts or any(not part.strip() for part in parts):
         raise ContentInvalidError("建议请求缺少已整理的片段")
     axes = list(request.growth_context.axes)
@@ -126,7 +127,8 @@ def _suggestions(processor, llm, request, context):
     data = {"segments": parts}
     if todos:
         instructions.append("仅当片段明确推进一条已有待办才填写关联。保留 items 顺序和条数，无对应待办的片段返回 {}。状态从 NOT_STARTED/IN_PROGRESS/COMPLETED 选。")
-        data["todos"] = [{"todo_id": t.todo_id, "title": t.title, "excerpt": t.source_excerpt,
+        data["todos"] = [{"todo_id": t.todo_id, "title": strip_diary_images(t.title),
+                          "excerpt": strip_diary_images(t.source_excerpt),
                           "status": t.current_status} for t in todos.values()]
         shape["items"] = [{"refers_to_todo": {"todo_id": 1, "suggested_status": "COMPLETED"}}]
     if axes:

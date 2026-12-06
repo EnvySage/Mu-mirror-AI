@@ -13,6 +13,7 @@ Java 侧负责查近 7 天记录摘要（date/title/keywords）；Python 侧只�
 """
 
 from config import CONFIG
+from mirror_core.diary_text import strip_diary_images
 
 # 渲染防线（config recent_context 段，照 todo_hint 的 max_* 模式）
 _MAX_ITEMS = int(CONFIG["recent_context"]["max_items"])            # 清单条数上限（B 侧同值 20，双保险）
@@ -39,10 +40,10 @@ def _fmt_date(date: str) -> str:
 
 def _fmt_hint(hint) -> str:
     """单条 RecentHint → prompt 行：`- 9-11 学吉他：吉他、练习`"""
-    title = (hint.title or "").strip() or "（无标题）"
+    title = strip_diary_images(hint.title or "").strip() or "（无标题）"
     if len(title) > _MAX_TITLE_CHARS:
         title = title[:_MAX_TITLE_CHARS] + "…"
-    keywords = [k.strip() for k in (hint.keywords or []) if k and k.strip()][:_MAX_KEYWORDS]
+    keywords = [text for k in (hint.keywords or []) if (text := strip_diary_images(k or "").strip())][:_MAX_KEYWORDS]
     body = f"- {_fmt_date(hint.date)} {title}"
     if keywords:
         body += f"：{'、'.join(keywords)}"

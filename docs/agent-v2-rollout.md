@@ -14,6 +14,8 @@ For emotional conversations, Java can attach a card the account drew on the curr
 
 The discipline checklist uses `get_discipline_day` for a single Shanghai business date. Python forwards the signed run credential to the named Java command using `MIRROR_AGENT_COMMAND_BASE_URL`. Java issues the credential when its `MIRROR_AGENT_COMMAND_HMAC_KEY` has at least 32 bytes. Checklist queries use Java's returned counts and statuses. Checklist tables stay outside the Agent reader role. A quick-entry hint (`quick_action=discipline`) or an explicit tick request reads today's list, has the model select exact titles plus repeat, and calls `apply_discipline_completion`; Java verifies the titles and versions and applies the batch directly so the reply can carry the real checklist card. Each clause in a mixed request is applied separately, so one message can tick several tasks and untick others at the same time. When the list is unreadable or the request is ambiguous, the answer lists today's tasks and asks instead of writing. The old confirmation-card path stays only as a fallback when the direct tool is unavailable.
 
+Authorized diary reads strip internal Vault image markers and alt text from snippets and quote validation input. They keep the existing user scope, chunk IDs, and ordering. Diary assets stay outside the Agent's Vault search view.
+
 ## 1. Preconditions and data boundary
 
 1. Use a disposable or approved test database and verify the PostgreSQL major version matches the intended deployment. The migration uses pgvector operators/types and `security_barrier` views. The available local Task9 business E2E used PostgreSQL 16.15, but it did not validate these read views; a separate read-only migration/integration check is still required before rollout.

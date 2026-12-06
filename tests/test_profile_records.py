@@ -83,3 +83,12 @@ def test_multi_record_text_keeps_final_fact_past_legacy_per_item_limit(monkeypat
     prompt = generate_prompt(monkeypatch, pb.GenerateProfileRequest(records=records, mirror_lookback=1))
     assert records in prompt
     assert "[2026-11-12] 陈记牛肉面太咸，以后不去了" in prompt
+
+
+def test_profile_model_sees_only_record_text(monkeypatch):
+    prompt = generate_prompt(monkeypatch, pb.GenerateProfileRequest(
+        records="[2026-11-12] 看到了晚霞。![照片说明](vault:42)\n回家修了台灯。",
+    ))
+
+    assert "[2026-11-12] 看到了晚霞。\n回家修了台灯。" in prompt
+    assert "照片说明" not in prompt and "vault:42" not in prompt

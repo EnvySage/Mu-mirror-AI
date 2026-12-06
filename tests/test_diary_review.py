@@ -135,3 +135,52 @@ def test_client_cancellation_closes_stream():
         run_diary_review(RecordProcessorServicer(), model, pb.ClassifyRequest(
             review_phase="core", content="测试日记。"), Cancelled())
     assert model.closed
+
+
+def test_core_aligns_model_text_after_removing_diary_image():
+    model = Model({"items": [{"text": "看到了晚霞。"}, {"text": "到家修了台灯。"}]})
+    raw = "看到了晚霞。\n![图片说明](vault:42)\n到家修了台灯。"
+    result = review(model, content=raw, review_phase="core")
+
+    assert [item.content for item in result.items] == ["看到了晚霞。", "到家修了台灯。"]
+    assert "图片说明" not in model.prompt
+    assert "vault:42" not in model.prompt
+
+
+@pytest.mark.parametrize("phase", ["", "core"])
+def test_image_only_record_does_not_construct_or_call_a_model(monkeypatch, phase):
+    def unexpected_model(**kwargs):
+        pytest.fail("图片标记不构成可分析的日记正文")
+
+    monkeypatch.setattr("services.record_processor.create_llm", unexpected_model)
+    result = RecordProcessorServicer().Classify(pb.ClassifyRequest(
+        content="![图片说明](vault:42)\n![](vault:9223372036854775807)",
+        processing_authorized=True, review_phase=phase,
+    ), Context())
+
+    assert result.skip
+    assert not result.items
+    assert result.review_phase == phase
+
+
+def test_locked_core_keeps_user_boundaries_with_image_free_text():
+    model = Model({"items": [{"segment_id": 1}, {"segment_id": 2}]})
+    result = review(model, review_phase="locked_core", prepared_segments=[
+        "看到了晚霞。![图片说明](vault:42)", "到家修了台灯。"
+    ])
+
+    assert [item.content for item in result.items] == ["看到了晚霞。", "到家修了台灯。"]
+    assert "图片说明" not in model.prompt
+    assert "vault:42" not in model.prompt
+
+
+def test_suggestions_omit_diary_images_in_segments_and_linked_excerpts():
+    model = Model({"items": [{"refers_to_todo": {"todo_id": 9, "suggested_status": "COMPLETED"}}]})
+    result = review(model, review_phase="suggestions",
+        prepared_segments=["看完展。![照片说明](vault:42)"],
+        open_todos=[pb.TodoHint(todo_id=9, title="看展", source_excerpt="留有计划。![补充说明](vault:43)")])
+
+    assert result.items[0].refers_to_todo.todo_id == 9
+    assert "看完展。" in model.prompt and "留有计划。" in model.prompt
+    assert "vault:" not in model.prompt
+    assert "照片说明" not in model.prompt and "补充说明" not in model.prompt

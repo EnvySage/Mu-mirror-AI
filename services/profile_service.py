@@ -20,6 +20,7 @@ from mirror_core.errors import abort_with_mapped
 from mirror_core.glossary_render import format_glossary
 from llm.factory import create_llm
 from mirror_core.llm_json import parse_json
+from mirror_core.diary_text import strip_diary_images
 from mirror_core.prompts_loader import loader
 
 VALID_TAGS_MIN = 1
@@ -65,13 +66,13 @@ def _fmt_learnings(learnings) -> str:
         kw = "/".join(l.keywords)
         suffix = f"（关键词：{kw}）" if kw else ""
         body = f"{l.title}：{l.summary}{suffix}" if l.title else f"{l.summary}{suffix}"
-        lines.append(f"- [{l.created_at}] {_truncate(body, RECORD_MAX_CHARS)}")
+        lines.append(f"- [{l.created_at}] {_truncate(strip_diary_images(body), RECORD_MAX_CHARS)}")
     return "本月记录（按回看深度档位带入，B 侧已限流）：\n" + "\n".join(lines)
 
 
 def _fmt_prev_mirror(prev_mirror: str) -> str:
     """① 上一份镜子全文。空 → 空串（模板节头保留，内容为空 = genesis 首份镜子语义）。"""
-    return _truncate((prev_mirror or "").strip(), PREV_MIRROR_MAX_CHARS)
+    return _truncate(strip_diary_images(prev_mirror or "").strip(), PREV_MIRROR_MAX_CHARS)
 
 
 def _fmt_correction_index(correction_index: str) -> str:
@@ -80,7 +81,7 @@ def _fmt_correction_index(correction_index: str) -> str:
     非空时自带节头（模板中占位符独立成段，节头由本函数提供）——
     与 glossary_render 的"渲染器自带节头"模式一致。
     """
-    text = (correction_index or "").strip()
+    text = strip_diary_images(correction_index or "").strip()
     if not text:
         return ""
     return "## 校正索引（上月镜子涉及记录的清单，用于校准叙事与实际记录的一致性）\n\n" + \
@@ -169,7 +170,7 @@ class MirrorProfileServicer(pb2_grpc.MirrorProfileServicer):
                 # B has already applied per-chunk/window/total budgets. Do not apply the
                 # legacy single-item 2,000-character cap to the combined record block.
                 # Explicit empty means no record material (e.g. lookback=0), not fallback.
-                records=request.records if records_present else _fmt_learnings(request.learnings),
+                records=strip_diary_images(request.records) if records_present else _fmt_learnings(request.learnings),
                 mood_stats=_fmt_mood_stats(request.mood_stats),
                 keywords=_fmt_keywords(request.keywords),
                 active_time=_fmt_active_time(request.active_time),

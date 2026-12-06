@@ -350,3 +350,27 @@ def test_record_vector_repository_scopes_real_pgvector_rows_and_separates_distan
 
     thresholded = repository.search_vector(read_scope, [0.0, 1.0] + [0.0] * 1022, threshold=0.35)
     assert [item.chunk_id for item in thresholded] == [1001]
+
+
+def test_repository_diary_material_omits_images_and_retains_source_identity():
+    row = {"chunk_id": 7, "record_id": 17, "user_id": SCOPE.user_id,
+           "segment": "看到了晚霞。![照片说明](vault:42)\n回家修了台灯。",
+           "metadata": {}, "embedding": None, "created_at": NOW,
+           "distance": 0.2, "ranking_score": 0.3}
+
+    class FixtureConnection(Connection):
+        def execute(self, sql, params=()):
+            self.queries.append((sql, params))
+            return SimpleNamespace(fetchall=lambda: [row])
+
+    pool = Pool()
+    pool.connection_obj = FixtureConnection()
+    repository = RecordRepository(pool)
+    first, = repository.search(SCOPE)
+    nearest, = repository.search_vector(SCOPE, [1.0] + [0.0] * 1023)
+
+    expected = "看到了晚霞。\n回家修了台灯。"
+    assert first.segment == nearest.segment == expected
+    assert first.chunk_id == nearest.chunk_id == 7
+    assert first.record_id == nearest.record_id == 17
+    assert repository.current_segments(SCOPE, [7]) == {7: expected}

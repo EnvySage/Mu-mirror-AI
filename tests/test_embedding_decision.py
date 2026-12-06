@@ -143,3 +143,23 @@ def test_embedding_fields_wire_numbers_presence_and_round_trip():
     assert restored.HasField("embedding_enabled")
     assert restored.embedding_enabled is False
     assert restored.embedding_reason == "普通日常"
+
+
+def test_single_classifier_receives_text_and_no_image_descriptions(monkeypatch):
+    llm = FakeLlm({"items": [{"title": "行程", "content_type": "NOTE"}]})
+    monkeypatch.setattr(record_processor, "create_llm", lambda **_: llm)
+    request = pb2.ClassifyRequest(
+        content="看到了晚霞。![图片说明](vault:42)\r\n回家修了台灯。",
+        recent_context=[pb2.RecentHint(title="昨日回顾![旧图说明](vault:43)")],
+        open_todos=[pb2.TodoHint(todo_id=9, title="修台灯",
+                                source_excerpt="写了计划。![计划图说明](vault:44)")],
+        single=True, processing_authorized=True,
+    )
+
+    result = record_processor.RecordProcessorServicer().Classify(request, FakeContext())
+
+    assert result.items[0].content == "看到了晚霞。\r\n回家修了台灯。"
+    prompt = llm.calls[0][0]["content"]
+    assert "昨日回顾" in prompt and "写了计划。" in prompt
+    assert "vault:" not in prompt
+    assert all(text not in prompt for text in ("图片说明", "旧图说明", "计划图说明"))

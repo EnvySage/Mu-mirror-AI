@@ -12,6 +12,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_data.pool import read_transaction
 from agent_data.scope import ReadScope, bounded_limit, reject_scope_overrides, require_scope
+from mirror_core.diary_text import strip_diary_images
 
 
 CONTENT_TYPES = frozenset({"todo", "thought", "learning", "plan", "note", "work", "social", "health"})
@@ -171,7 +172,7 @@ class RecordRepository:
                 "WHERE user_id = %s AND chunk_id = ANY(%s)",
                 (scope.user_id, chunk_ids),
             ).fetchall()
-        return {row["chunk_id"]: row["segment"] for row in rows}
+        return {row["chunk_id"]: strip_diary_images(row["segment"]) for row in rows}
 
     def search(
         self,
@@ -225,7 +226,7 @@ class RecordRepository:
                 chunk_id=row["chunk_id"],
                 record_id=row["record_id"],
                 user_id=row["user_id"],
-                segment=row["segment"],
+                segment=strip_diary_images(row["segment"]),
                 metadata=row["metadata"] or {},
                 embedding=row["embedding"],
                 created_at=row["created_at"],
@@ -312,7 +313,7 @@ class RecordRepository:
         return [
             RecordChunk(
                 chunk_id=row["chunk_id"], record_id=row["record_id"], user_id=row["user_id"],
-                segment=row["segment"], metadata=row["metadata"] or {}, embedding=None,
+                segment=strip_diary_images(row["segment"]), metadata=row["metadata"] or {}, embedding=None,
                 created_at=row["created_at"], distance=float(row["distance"]),
                 ranking_score=float(row["ranking_score"]),
             )

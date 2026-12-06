@@ -16,6 +16,7 @@ from generated import mirror_chat_pb2 as pb2
 from generated import mirror_chat_pb2_grpc as pb2_grpc
 
 from config import CONFIG
+from mirror_core.diary_text import strip_diary_images
 from mirror_core.errors import abort_with_mapped
 from mirror_core.glossary_render import format_glossary
 from llm.factory import create_llm
@@ -114,8 +115,8 @@ def _format_tool_results_with_sources(tool_results, citation_offset: int = 0) ->
                 n = citation_offset + len(record_sources) + 1 if record_id is not None else None
                 date = str(rec.get("date") or "")[:16].replace("T", " ")
                 ctype = str(rec.get("content_type") or "")
-                title = str(rec.get("title") or "")
-                quote = str(rec.get("quote") or "")
+                title = strip_diary_images(str(rec.get("title") or ""))
+                quote = strip_diary_images(str(rec.get("quote") or ""))
                 head = f"{date}（{ctype}）" if ctype else date
                 detail = f"{head} {title}：{quote}".replace(" ：", "：").strip()
                 line = (f"[{n}]{_relevance_note(rec.get('score'))} {detail}"
@@ -320,7 +321,7 @@ def _format_context(chunks) -> str:
         moods = "/".join(c.moods)
         suffix = f" 情绪:{moods}" if moods else ""
         lines.append(f"[{i}]{_relevance_note(c.score)} {c.created_at} "
-                     f"({c.content_type}{suffix}): {c.content}")
+                     f"({c.content_type}{suffix}): {strip_diary_images(c.content)}")
     return "\n".join(lines)
 
 
@@ -588,7 +589,8 @@ def _extract_sources(answer: str, chunks, tool_sources=()) -> list[pb2.Source]:
             c = chunks[idx]
             sources[idx] = pb2.Source(
                 record_id=c.record_id,
-                quote=c.title or c.content[:100],  # 对齐 Java 兜底路径：title 优先（ChatServiceImpl.deriveSources）
+                # Java ChatServiceImpl.deriveSources also prefers the title.
+                quote=strip_diary_images(c.title) or strip_diary_images(c.content)[:100],
                 date=c.created_at,
                 n=idx + 1,                        # 引用编号回传（B 侧/前端据此对齐）
             )

@@ -366,3 +366,12 @@ def common_pb2_glossary_number():
         "ChatRequest": chat.ChatRequest.DESCRIPTOR.fields_by_name["glossary"].number,
         "GenerateProfileRequest": profile.GenerateProfileRequest.DESCRIPTOR.fields_by_name["glossary"].number,
     }
+
+
+def test_lexicon_corpus_retains_text_and_chunk_id_but_omits_diary_images():
+    chunks = [_chunk(chunk_id=42, segment="翻了旧相册。![照片说明](vault:88)准备整理。")]
+
+    rendered = _fmt_chunks(chunks)
+
+    assert "chunk_id=42：翻了旧相册。准备整理。" in rendered
+    assert "vault:88" not in rendered and "照片说明" not in rendered

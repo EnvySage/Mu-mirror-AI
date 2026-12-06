@@ -25,6 +25,7 @@ from generated import record_processor_pb2_grpc as pb2_grpc
 
 from services.record_processor import RecordProcessorServicer as _BaseServicer
 from config import CONFIG
+from mirror_core.diary_text import strip_diary_images
 from mirror_core.errors import abort_with_mapped
 from llm.factory import create_llm
 from mirror_core.llm_json import parse_json
@@ -68,7 +69,7 @@ def _fmt_chunk(chunk) -> str:
     `chunk_id=152`，而指令写"填片段编号对应的 chunk_id"——"编号"两解。模型若抄了行号，
     那个小整数会指向另一条真实 chunk（chunks.id 全局自增），静默挂错佐证且不报错。
     """
-    seg = (chunk.segment or chunk.content or chunk.summary or "").strip()
+    seg = strip_diary_images(chunk.segment or chunk.content or chunk.summary or "").strip()
     if len(seg) > _MAX_CHUNK_CHARS:
         seg = seg[:_MAX_CHUNK_CHARS] + "…"
     edited = "[用户手动修改过] " if chunk.user_edited else ""

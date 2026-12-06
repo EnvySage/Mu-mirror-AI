@@ -10,6 +10,7 @@ from generated import common_pb2 as common
 from generated import record_processor_pb2 as pb2
 from generated import record_processor_pb2_grpc as pb2_grpc
 
+from mirror_core.diary_text import strip_diary_images
 from mirror_core.errors import abort_with_mapped
 from services.diary_review import run_diary_review
 from mirror_core.embedding_decision import _parse_embedding_decision
@@ -132,7 +133,7 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
         if not request.processing_authorized:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "AI 整理未获得用户本次授权")
             return pb2.ClassifyResponse(skip=True, skip_reason="未获得用户授权")
-        content = request.content
+        content = strip_diary_images(request.content)
         llm_config = request.llm_config
         single = request.single
 
@@ -142,9 +143,10 @@ class RecordProcessorServicer(pb2_grpc.RecordProcessorServicer):
               f"base_url={llm_config.base_url}, protocol={llm_config.protocol}")
 
         # 非空的短日记（如“好累”）仍应分类；无意义语料交由同一次模型调用判断。
-        if not content.strip() and not request.review_phase:
+        if not content.strip() and request.review_phase in ("", "core"):
             print("[Classify] 内容为空，跳过")
-            return pb2.ClassifyResponse(skip=True, skip_reason="内容太短或无意义", items=[])
+            return pb2.ClassifyResponse(review_phase=request.review_phase, skip=True,
+                                        skip_reason="内容为空" if request.review_phase else "内容太短或无意义")
 
         try:
             llm = create_llm(

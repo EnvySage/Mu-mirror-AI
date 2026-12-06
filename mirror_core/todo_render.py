@@ -14,6 +14,7 @@ Java 侧（TodoRegistryService）负责查未完成 registry（current_status !=
 """
 
 from config import CONFIG
+from mirror_core.diary_text import strip_diary_images
 
 # 渲染防线（config todo_hint 段，照 extract_terms 的 max_* 模式）
 _MAX_HINTS = int(CONFIG["todo_hint"]["max_hints"])          # 清单条数上限（B 侧同值 20，双保险）
@@ -51,9 +52,9 @@ def _fmt_status(status: str) -> str:
 
 def _fmt_hint(hint) -> str:
     """单条 TodoHint → prompt 行：`- #7 补作业（登记于 9-01，未开始）：8-20 的日记说明天要补作业…`"""
-    title = (hint.title or "").strip() or "（无标题）"
+    title = strip_diary_images(hint.title or "").strip() or "（无标题）"
     date = (hint.created_at or "").strip()[:10] or "日期未知"
-    excerpt = (hint.source_excerpt or "").strip()
+    excerpt = strip_diary_images(hint.source_excerpt or "").strip()
     if len(excerpt) > _MAX_EXCERPT_CHARS:
         excerpt = excerpt[:_MAX_EXCERPT_CHARS] + "…"
     body = f"- #{hint.todo_id} {title}（登记于 {date}，{_fmt_status(hint.current_status)}）"

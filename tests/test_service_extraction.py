@@ -127,10 +127,33 @@ def test_daily_diary_recap_only_receives_supplied_diary_material(monkeypatch):
 
     monkeypatch.setattr(chat_service, "create_llm", lambda **kwargs: RecapLlm())
     request = pb2.ChatRequest(
-        question="去了秋叶店。试了相机，最后没买。",
+        question="去了秋叶店。![照片说明](vault:42)试了相机，最后没买。",
         history=[pb2.ChatMessage(role="assistant", content="这台相机手感不好。")],
         daily_diary_recap=True,
     )
     chunks = list(chat_service.MirrorChatServicer().Chat(request, context=None))
     assert "".join(chunk.content for chunk in chunks) == "去了秋叶店，试了相机，最后没买。"
     assert chunks[-1].done
+
+
+def test_legacy_record_context_and_citations_omit_diary_images():
+    material = [pb2.RetrievedChunk(
+        record_id=17, content="晚霞很红。![照片说明](vault:42)回家修了台灯。",
+    )]
+
+    messages = answer_service.build_answer_messages("昨天做了什么？", [], material, [], [])
+    assert "晚霞很红。回家修了台灯。" in messages[0]["content"]
+    assert "vault:42" not in messages[0]["content"]
+    assert answer_service._extract_sources("见 [1]", material, [])[0].quote == "晚霞很红。回家修了台灯。"
+
+
+def test_legacy_search_records_quote_omits_diary_markers():
+    results = [common_pb2.ToolResult(tool="search_records", success=True, payload_json=json.dumps({
+        "records": [{"record_id": 42, "quote": "到了新书店。![照片说明](vault:88)买了书。"}],
+    }))]
+
+    messages, sources = answer_service.build_answer_bundle("买了什么？", [], [], [], results)
+
+    assert "到了新书店。买了书。" in messages[0]["content"]
+    assert "vault:88" not in messages[0]["content"]
+    assert sources[0]["quote"] == "到了新书店。买了书。"
