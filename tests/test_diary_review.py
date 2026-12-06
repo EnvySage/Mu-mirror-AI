@@ -63,6 +63,21 @@ def test_core_refuses_missing_punctuation_or_facts():
         review(Model({"items": [{"text": "试过相机"}]}), content="试过相机，没买。", review_phase="core")
 
 
+def test_review_prompts_require_uppercase_mood_enum_or_empty_array():
+    model = Model({"items": [{"text": "试相机。"}]})
+    review(model, content="试相机。", review_phase="core")
+    assert "HAPPY" in model.prompt and "空数组" in model.prompt
+    locked = Model({"items": [{"segment_id": 1}]})
+    review(locked, review_phase="locked_core", prepared_segments=["试相机。"])
+    assert "HAPPY" in locked.prompt and "空数组" in locked.prompt
+
+
+def test_core_keeps_known_moods_and_drops_values_outside_the_enum():
+    model = Model({"items": [{"text": "试相机。", "moods": ["HAPPY", "开心"]}]})
+    result = review(model, content="试相机。", review_phase="core")
+    assert list(result.items[0].moods) == [common.MoodType.HAPPY]
+
+
 def test_locked_core_reanalyzes_two_user_segments_without_rewriting_them():
     parts = ["今天试了相机。", "午饭吃晚了。\n因此多练了一会琴。"]
     model = Model({"items": [{"segment_id": 1, "title": "试相机"},

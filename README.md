@@ -69,6 +69,8 @@ upload/                  部署镜像副本（与根目录逐字节同步，见�
 
 重新分析用 `review_phase=locked_core`，读取 `prepared_segments` 中用户确认的有序片段。模型逐段返回标题、摘要和分类等字段。服务校验片段编号并使用请求正文构建响应，再由 Java 发起建议阶段。发布时先更新 Python 服务，再启用对应的 Java 和前端入口。
 
+`core` 和 `locked_core` 的情绪字段只接受大写英文枚举（`HAPPY`/`EXCITED`/`SATISFIED`/`GRATEFUL`/`EXPECTING`/`CALM`/`BORED`/`CONFUSED`/`ANXIOUS`/`SAD`/`ANGRY`/`EXHAUSTED`/`STRESSED`），有明确依据时返回 1–2 个，纯事实或不确定时返回空数组。解析器不认识的值会被丢弃，不会映射成情绪。
+
 ### AI 用量回执（v1）
 
 10003/10004 两个服务均接受 Java 传入的 ASCII metadata：
